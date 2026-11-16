@@ -60,6 +60,7 @@ class MqttCover:
             client.username_pw_set(username, password)
         client.will_set(AVAILABILITY_TOPIC, "offline", qos=1, retain=True)
         client.on_connect = self._on_connect
+        client.on_disconnect = self._on_disconnect
         client.on_message = self._on_message
         self._client = client
         client.connect_async(host, port, keepalive=30)
@@ -85,14 +86,38 @@ class MqttCover:
         self._published_state = None
         if self._loop is not None and self._connected is not None:
             self._loop.call_soon_threadsafe(self._connected.set)
-        LOGGER.info("MQTT cover discovery published")
+        LOGGER.info("MQTT connected; cover discovery published")
+
+    def _on_disconnect(
+        self,
+        client: Any,
+        userdata: Any,
+        flags: Any,
+        reason_code: Any,
+        properties: Any,
+    ) -> None:
+        # Commands from Home Assistant and HomeKit cannot arrive while this lasts.
+        LOGGER.warning("MQTT disconnected (%s); reconnecting", reason_code)
 
     def _on_message(self, client: Any, userdata: Any, message: Any) -> None:
         if self._loop is None or self.controller is None:
             return
         payload = message.payload.decode("utf-8", errors="replace").strip().upper()
+        if getattr(message, "retain", False):
+            # Home Assistant never retains cover commands. A retained one was
+            # left on the broker by something else and is replayed on every
+            # reconnect, so it would open the gate after any broker or app
+            # restart. It is never acted on.
+            LOGGER.warning(
+                "IGNORED retained MQTT command %r on %s. A retained command replays on "
+                "every reconnect; clear it with: mosquitto_pub -r -n -t %s",
+                payload,
+                message.topic,
+                message.topic,
+            )
+            return
         if payload not in ("OPEN", "CLOSE"):
-            LOGGER.warning("Ignoring unsupported cover command: %s", payload)
+            LOGGER.warning("IGNORED unsupported MQTT cover command %r", payload)
             return
         target = GateTarget.OPEN if payload == "OPEN" else GateTarget.CLOSED
         asyncio.run_coroutine_threadsafe(self._request(target), self._loop)
@@ -100,9 +125,9 @@ class MqttCover:
     async def _request(self, target: GateTarget) -> None:
         assert self.controller is not None
         try:
-            await self.controller.request_state(target, source="home_assistant")
+            await self.controller.request_state(target, source="home_assistant", detail="MQTT cover")
         except OperationInProgressError:
-            LOGGER.warning("Ignoring command while another gate operation is active")
+            pass  # The controller logs the refusal.
         except Exception:
             LOGGER.exception("Gate command failed")
 
@@ -114,10 +139,21 @@ class MqttCover:
         # 4 Hz would otherwise churn the broker for no benefit.
         availability = self._availability(status)
         if availability != self._published_availability:
+            LOGGER.info(
+                "HA cover availability: %s -> %s%s",
+                self._published_availability or "(none)",
+                availability,
+                f" ({status.get('availability_reason')})" if status.get("availability_reason") else "",
+            )
             self._client.publish(AVAILABILITY_TOPIC, availability, qos=1, retain=True)
             self._published_availability = availability
         state = self.state_payload(status)
         if state != self._published_state:
+            LOGGER.info(
+                "HA cover state: %s -> %s",
+                self._published_state or "(none)",
+                state,
+            )
             self._client.publish(STATE_TOPIC, state, qos=1, retain=True)
             self._published_state = state
         self._client.publish(

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.4
+
+- Replace the default logging with a gate journal. Each line records something
+  that happened to the gate: motion starting and stopping (with the 1 Hz / 4 Hz
+  frame-rate switch), what caused it, where the gate ended up, stalls part way,
+  commands and their results, cover-state changes sent to Home Assistant, camera
+  outages, and an hourly summary showing the app was watching.
+- Report motion this app did not command as a warning, then ask Home Assistant
+  when the relay script last ran. The log then says whether Home Assistant fired
+  the relay or the gate was moved by something outside it.
+- Log a gate that stops partially open, or stays still without a confirmed
+  endpoint, after ten seconds, and log when it clears.
+- Pressing the cover again from HomeKit or Home Assistant while it shows
+  opening or closing now sends another pulse instead of being refused. The
+  earlier command ends as `SUPERSEDED` and the cover goes straight to the new
+  direction. The web UI is unchanged.
+- Never act on a retained MQTT command. It would replay on every broker or app
+  reconnect and open the gate.
+- Name the Home Assistant user behind web UI commands, and log refused commands.
+- Silence per-request HTTP logging; collapse reference loading to one line.
+- Use local time in log timestamps.
+
 ## 1.2.3
 
 - Remove all automatic gate recovery and command retries; each request sends at most one pulse.

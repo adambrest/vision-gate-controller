@@ -62,6 +62,7 @@ class OperationResult(StrEnum):
     ABORTED_UNCERTAIN = "ABORTED_UNCERTAIN"
     FAILED_AFTER_3_ATTEMPTS = "FAILED_AFTER_3_ATTEMPTS"
     MANUAL_PULSE_SENT = "MANUAL_PULSE_SENT"
+    SUPERSEDED = "SUPERSEDED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +89,8 @@ class Observation:
 class Operation:
     target: GateTarget | None = None
     source: str | None = None
+    # Who or what behind the source asked, for the log: an Ingress user, MQTT.
+    source_detail: str | None = None
     state: ControllerState = ControllerState.IDLE
     result: OperationResult | None = None
     attempt: int = 0
@@ -101,6 +104,7 @@ class Operation:
         return {
             "target": self.target.value if self.target else None,
             "source": self.source,
+            "source_detail": self.source_detail,
             "controller_state": self.state.value,
             "result": self.result.value if self.result else None,
             "attempt": self.attempt,

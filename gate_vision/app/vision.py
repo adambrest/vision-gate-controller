@@ -315,8 +315,12 @@ class ReferenceClassifier:
         self.travel.calibrate(regions[GatePosition.OPEN], regions[GatePosition.CLOSED])
         self.reference_files = tuple(filenames)
         self.previous = None
-        for filename in self.reference_files:
-            LOGGER.info("Reference loaded: %s", filename)
+        LOGGER.info(
+            "References loaded: %d open, %d closed (%s)",
+            len(loaded[GatePosition.OPEN]),
+            len(loaded[GatePosition.CLOSED]),
+            ", ".join(self.reference_files),
+        )
         if self.expected_count is not None and self.count != self.expected_count:
             LOGGER.warning(
                 "Reference count differs from expected inventory: expected %d, loaded %d",

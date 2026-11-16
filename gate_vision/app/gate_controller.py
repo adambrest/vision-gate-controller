@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Awaitable, Callable, Protocol
 
 from app.homeassistant import PulseResult
+from app.journal import PROBLEM_RESULTS, describe_source, format_duration
 from app.models import (
     ControllerState,
     GatePosition,
@@ -50,6 +51,10 @@ class GateController:
         self.operation = Operation()
         self.events: deque[dict[str, str]] = deque(maxlen=100)
         self._lock = asyncio.Lock()
+        # The task running the current verified operation, and whether a new
+        # command is taking the lock over from it.
+        self._task: asyncio.Task[object] | None = None
+        self._handoff = False
 
     @property
     def active(self) -> bool:
@@ -65,29 +70,96 @@ class GateController:
         target: GateTarget,
         *,
         source: str = "home_assistant",
+        detail: str | None = None,
     ) -> OperationResult:
+        took_over = False
         if self._lock.locked():
-            raise OperationInProgressError("A gate operation is already in progress")
-        await self._lock.acquire()
+            took_over = await self._take_over(source)
+            if not took_over:
+                self._refuse(f"{target.value} command", source, detail)
+                raise OperationInProgressError("A gate operation is already in progress")
+        else:
+            await self._lock.acquire()
         # Accepting the request is what makes the cover opening/closing, so the
         # operation is recorded and pushed before any camera work is awaited.
         self.operation = Operation(
             target=target,
             source=source,
+            source_detail=detail,
             state=ControllerState.VALIDATING_STATE,
             result=OperationResult.IN_PROGRESS,
             status="Checking camera state",
             started_at=datetime.now(UTC),
         )
-        self._event(f"{target.value} requested by {source}")
+        self._event(
+            f"COMMAND {target.value} from {describe_source(source, detail)}"
+            + (" (pressed again while travelling; pulsing again)" if took_over else "")
+        )
+        task = asyncio.current_task()
+        self._task = task
+        handed_off = False
         try:
             await self._notify()
+            if took_over:
+                # A repeat press is the user's explicit decision about a gate
+                # already in travel, so it skips the still-and-known checks.
+                return await self._pulse_and_wait(target)
             return await self._run(target)
+        except asyncio.CancelledError:
+            if not self._handoff or task is None:
+                raise
+            # A newer command from the same integration has taken over. The
+            # lock passes straight to it, so Home Assistant never sees the
+            # cover fall back to an endpoint in between.
+            task.uncancel()
+            handed_off = True
+            self._handoff = False
+            self.operation.result = OperationResult.SUPERSEDED
+            self.operation.state = ControllerState.ABORTED
+            self.operation.status = "Superseded by a newer command"
+            self.operation.completed_at = datetime.now(UTC)
+            self._event(f"RESULT {target.value}: SUPERSEDED by a newer command")
+            return OperationResult.SUPERSEDED
         finally:
-            self._lock.release()
-            await self._notify()
+            if self._task is task and not handed_off:
+                self._task = None
+            if not handed_off:
+                self._lock.release()
+                await self._notify()
 
-    async def manual_pulse(self, *, source: str = "web_ui") -> OperationResult:
+    async def _take_over(self, source: str) -> bool:
+        """Let a repeat Home Assistant/HomeKit press interrupt its own operation.
+
+        While the cover shows opening or closing, pressing it again must reach
+        the gate: the user can see it travelling and wants the relay pulsed
+        again. Only an operation that has already pulsed and is waiting for the
+        camera is interrupted; one still checking state or sending its pulse
+        finishes first. Web UI operations are never interrupted this way.
+        """
+        operation = self.operation
+        old = self._task
+        if (
+            self._handoff
+            or source != "home_assistant"
+            or operation.source != "home_assistant"
+            or operation.state is not ControllerState.WAITING_FOR_TARGET
+            or operation.result is not OperationResult.IN_PROGRESS
+            or old is None
+            or old.done()
+        ):
+            return False
+        self._handoff = True
+        old.cancel()
+        await asyncio.wait({old})
+        # The interrupted task kept the lock for us; it is now ours.
+        return True
+
+    async def manual_pulse(
+        self,
+        *,
+        source: str = "web_ui",
+        detail: str | None = None,
+    ) -> OperationResult:
         """Send one relay pulse without requiring a known gate state.
 
         Camera verification can leave the gate state unknown, and refusing every
@@ -97,17 +169,19 @@ class GateController:
         moving.
         """
         if self._lock.locked():
+            self._refuse("Manual relay pulse", source, detail)
             raise OperationInProgressError("A gate operation is already in progress")
         await self._lock.acquire()
         self.operation = Operation(
             source=source,
+            source_detail=detail,
             state=ControllerState.SENDING_COMMAND,
             result=OperationResult.IN_PROGRESS,
             max_attempts=1,
             status="Sending manual relay pulse",
             started_at=datetime.now(UTC),
         )
-        self._event(f"Manual relay pulse requested by {source}")
+        self._event(f"COMMAND manual relay pulse from {describe_source(source, detail)}")
         try:
             await self._notify()
             snapshot = await self.vision.snapshot()
@@ -120,6 +194,8 @@ class GateController:
             pulse = await self.relay.pulse_gate()
             self.operation.attempt = 1
             self.operation.last_relay_pulse = pulse.sent_at
+            if pulse.success:
+                self._event("Relay pulse sent")
             if not pulse.success:
                 return await self._finish(
                     OperationResult.RELAY_FAILED,
@@ -173,7 +249,11 @@ class GateController:
                 ControllerState.ABORTED,
                 "Gate started moving before the command; no pulse sent",
             )
+        return await self._pulse_and_wait(target)
 
+    async def _pulse_and_wait(self, target: GateTarget) -> OperationResult:
+        """Send the operation's single pulse and verify the target, no retry."""
+        target_position = GatePosition(target.value)
         self.operation.attempt = 1
         self.operation.state = ControllerState.SENDING_COMMAND
         self.operation.status = "Sending relay pulse"
@@ -234,12 +314,31 @@ class GateController:
         self.operation.state = state
         self.operation.status = status
         self.operation.completed_at = datetime.now(UTC)
-        self._event(f"Operation result: {result.value}")
+        operation = self.operation
+        what = operation.target.value if operation.target is not None else "Manual relay pulse"
+        elapsed = (
+            (operation.completed_at - operation.started_at).total_seconds()
+            if operation.started_at is not None
+            else 0.0
+        )
+        self._event(
+            f"RESULT {what} from {describe_source(operation.source, operation.source_detail)}: "
+            f"{result.value} after {format_duration(elapsed)} ({status})",
+            level=logging.WARNING if result in PROBLEM_RESULTS else logging.INFO,
+        )
         await self._notify()
         return result
 
-    def _event(self, message: str) -> None:
-        LOGGER.info(message)
+    def _refuse(self, what: str, source: str, detail: str | None) -> None:
+        LOGGER.warning(
+            "REFUSED %s from %s: another operation is still running (%s)",
+            what,
+            describe_source(source, detail),
+            self.operation.status,
+        )
+
+    def _event(self, message: str, *, level: int = logging.INFO) -> None:
+        LOGGER.log(level, message)
         self.events.append({"timestamp": datetime.now(UTC).isoformat(), "message": message})
 
     async def _notify(self) -> None:

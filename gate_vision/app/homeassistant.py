@@ -71,6 +71,17 @@ class HomeAssistantClient:
             detail = f"Home Assistant script request failed{f' ({status})' if status else ''}"
             return PulseResult(False, sent_at, detail)
 
+    async def script_last_triggered(self) -> datetime | None:
+        """When Home Assistant last ran the relay script, by anyone."""
+        entity = quote(self.gate_script.strip(), safe=".")
+        response = await self._client.get(
+            f"{self._base_url}/states/{entity}",
+            headers=self._headers,
+        )
+        response.raise_for_status()
+        value = response.json().get("attributes", {}).get("last_triggered")
+        return datetime.fromisoformat(value) if value else None
+
     async def check_connection(self) -> None:
         response = await self._client.get(f"{self._base_url}/config", headers=self._headers)
         response.raise_for_status()

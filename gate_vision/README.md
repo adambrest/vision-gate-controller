@@ -9,7 +9,7 @@ Vision Gate Controller is my personal Home Assistant app, tailored to my gate an
 - The Home Assistant Ingress control dashboard is always available.
 - Frames are processed in memory and are never accumulated on disk.
 
-Position and motion are independent. For example, the gate can be `PARTIALLY_OPEN` and `MOVING` simultaneously. No command is sent while motion is detected.
+Position and motion are independent. For example, the gate can be `PARTIALLY_OPEN` and `MOVING` simultaneously. No new command is sent while motion is detected; the one exception is pressing the cover again while it shows opening or closing (see Command verification).
 
 ## Ownership
 
@@ -94,7 +94,17 @@ while the gate is moving, and while another operation is running.
 Each explicit request sends at most one relay pulse. The controller waits up to
 `gate_travel_timeout_seconds` for the target, then ends verification without
 sending another pulse. A gate that stops mid-travel or remains at the wrong
-endpoint is left alone. Camera observations never initiate gate commands.
+endpoint is left alone. Camera observations never initiate gate commands; the
+relay is only ever pulsed by an OPEN/CLOSE command or the manual pulse button.
+
+Pressing `cover.main_gate` again (from HomeKit or Home Assistant) while it shows
+`opening` or `closing` sends another pulse straight away, in either direction,
+even though the gate is moving. The earlier command ends as `SUPERSEDED` and the
+new one is verified in its place; the cover moves straight to the new target's
+`opening`/`closing` without falling back to an endpoint. This applies only once
+the first command has pulsed; web UI commands neither interrupt nor can be
+interrupted this way. On a toggle relay a mid-travel pulse usually stops or
+reverses the gate, depending on the gate controller.
 
 The default endpoint travel tolerance is 0.10 (previously 0.08). Existing options
 using 0.08 migrate to 0.10; other custom values are preserved.

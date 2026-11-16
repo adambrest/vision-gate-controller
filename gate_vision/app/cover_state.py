@@ -29,7 +29,11 @@ FAULT_REASONS: dict[OperationResult, str] = {
     OperationResult.STATE_UNKNOWN: "gate_state_unknown_when_commanded",
 }
 # A manual pulse is a deliberate override, not a fault.
-NON_FAULT_RESULTS = {OperationResult.MANUAL_PULSE_SENT, OperationResult.ALREADY_AT_TARGET}
+NON_FAULT_RESULTS = {
+    OperationResult.MANUAL_PULSE_SENT,
+    OperationResult.ALREADY_AT_TARGET,
+    OperationResult.SUPERSEDED,
+}
 
 
 def get_effective_cover_state(

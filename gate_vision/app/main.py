@@ -20,7 +20,8 @@ from app.cover_state import (
 )
 from app.gate_controller import GateController, OperationInProgressError
 from app.homeassistant import HomeAssistantClient
-from app.models import GatePosition, GateTarget, Observation, OperationResult
+from app.journal import GateJournal
+from app.models import GatePosition, GateTarget, Observation, Operation, OperationResult
 from app.mqtt_cover import MqttCover
 from app.vision import ReferenceClassifier, RollingVision, set_gate_polygon
 
@@ -35,6 +36,7 @@ class Runtime:
         camera: Camera,
         classifier: ReferenceClassifier,
         vision: RollingVision,
+        journal: GateJournal | None = None,
     ) -> None:
         self.settings = settings
         self.camera = camera
@@ -53,20 +55,23 @@ class Runtime:
         self.measured_poll_hz = 0.0
         self._completed_frame_times: deque[float] = deque(maxlen=9)
         self._request_tasks: set[asyncio.Task[Any]] = set()
-        self._last_logged_position: GatePosition | None = None
-        self._last_logged_motion: bool | None = None
+        self.journal = journal or GateJournal(
+            slow_hz=1.0 / settings.snapshot_interval_seconds,
+            travel_timeout_seconds=settings.gate_travel_timeout_seconds,
+            relay_script=settings.gate_script,
+        )
 
     def attach(self, controller: GateController, mqtt: MqttCover) -> None:
         self.controller = controller
         self.mqtt = mqtt
 
-    def start_request(self, target: GateTarget, *, source: str) -> None:
+    def start_request(self, target: GateTarget, *, source: str, detail: str | None = None) -> None:
         assert self.controller is not None
-        self._track(self.controller.request_state(target, source=source))
+        self._track(self.controller.request_state(target, source=source, detail=detail))
 
-    def start_manual_pulse(self, *, source: str) -> None:
+    def start_manual_pulse(self, *, source: str, detail: str | None = None) -> None:
         assert self.controller is not None
-        self._track(self.controller.manual_pulse(source=source))
+        self._track(self.controller.manual_pulse(source=source, detail=detail))
 
     def _track(self, coroutine: Any) -> None:
         task = asyncio.create_task(coroutine)
@@ -78,7 +83,7 @@ class Runtime:
         try:
             task.result()
         except OperationInProgressError:
-            LOGGER.warning("Gate command rejected because another operation is active")
+            pass  # The controller logs the refusal.
         except Exception:
             LOGGER.exception("Gate command task failed")
 
@@ -185,7 +190,6 @@ class Runtime:
         loop = asyncio.get_running_loop()
         last_sample_at: float | None = None
         fast_until = 0.0
-        was_online: bool | None = None
         while True:
             cycle_started = loop.time()
             sample_interval = (
@@ -193,6 +197,7 @@ class Runtime:
                 if last_sample_at is not None
                 else self.settings.snapshot_interval_seconds
             )
+            processed: Observation | None = None
             try:
                 frame = await self.camera.frame()
                 timestamp = self.camera.status.last_frame_at or datetime.now(UTC)
@@ -216,14 +221,9 @@ class Runtime:
                     elapsed = self._completed_frame_times[-1] - self._completed_frame_times[0]
                     if elapsed > 0:
                         self.measured_poll_hz = (len(self._completed_frame_times) - 1) / elapsed
-                if was_online is not True:
-                    LOGGER.info("Camera online")
-                was_online = True
-                self._log_vision_change(observation, snapshot.confirmed)
+                processed = observation
             except Exception as exc:
-                if was_online is not False:
-                    LOGGER.warning("Camera offline: %s", exc)
-                was_online = False
+                self.journal.camera_error(exc)
 
             self.update_availability()
             now = loop.time()
@@ -234,20 +234,25 @@ class Runtime:
             else:
                 interval = self.settings.snapshot_interval_seconds
             self.active_poll_interval = interval
+            if processed is not None:
+                self._journal_frame(processed, fast=now < fast_until)
             await self.publish_status()
             await asyncio.sleep(max(0.0, interval - (loop.time() - cycle_started)))
 
-    def _log_vision_change(self, observation: Observation, confirmed: GatePosition) -> None:
-        if observation.position != self._last_logged_position:
-            LOGGER.info(
-                "Camera sees %s (%.0f%%)",
-                observation.position.value,
-                observation.confidence * 100,
+    def _journal_frame(self, observation: Observation, *, fast: bool) -> None:
+        controller = self.controller
+        try:
+            self.journal.observe(
+                observation,
+                confirmed=self.confirmed_state,
+                confirmation_current=self.confirmation_current,
+                fast=fast,
+                fast_hz=1.0 / self.settings.moving_interval_seconds,
+                operation=controller.operation if controller is not None else Operation(),
+                controller_active=controller.active if controller is not None else False,
             )
-            self._last_logged_position = observation.position
-        if observation.is_moving != self._last_logged_motion:
-            LOGGER.info("Gate motion %s", "detected" if observation.is_moving else "stopped")
-            self._last_logged_motion = observation.is_moving
+        except Exception:  # Logging must never stop the camera loop.
+            LOGGER.exception("Gate journal failed")
 
     async def shutdown(self) -> None:
         for task in tuple(self._request_tasks):
@@ -286,7 +291,13 @@ async def run() -> None:
         open_clearance_minimum=settings.open_clearance_minimum,
     )
     vision = RollingVision(settings.confirmation_window, settings.confirmation_required)
-    runtime = Runtime(settings, camera, classifier, vision)
+    journal = GateJournal(
+        slow_hz=1.0 / settings.snapshot_interval_seconds,
+        travel_timeout_seconds=settings.gate_travel_timeout_seconds,
+        relay_script=settings.gate_script,
+        script_probe=home_assistant.script_last_triggered,
+    )
+    runtime = Runtime(settings, camera, classifier, vision, journal)
     mqtt = MqttCover(runtime.status_payload)
     controller = GateController(
         home_assistant,
@@ -296,7 +307,15 @@ async def run() -> None:
     )
     runtime.attach(controller, mqtt)
     mqtt.set_controller(controller)
-    LOGGER.info("Vision Gate Controller started")
+    LOGGER.info(
+        "Vision Gate Controller started | camera %s | relay %s | %.0f Hz still, %.0f Hz moving | "
+        "travel timeout %.0f s",
+        settings.camera_entity,
+        settings.gate_script,
+        1.0 / settings.snapshot_interval_seconds,
+        1.0 / settings.moving_interval_seconds,
+        settings.gate_travel_timeout_seconds,
+    )
     await home_assistant.check_connection()
     await mqtt.start()
     await mqtt.publish()
@@ -314,14 +333,23 @@ async def run() -> None:
         await home_assistant.close()
 
 
+def configure_logging() -> None:
+    """Local wall-clock time, level, message: the log is read by a person."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    # httpx logs every camera request at INFO, which is several lines a second.
+    for noisy in ("httpx", "httpcore", "uvicorn", "uvicorn.error", "uvicorn.access"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
 def main() -> None:
     # OpenCV defaults to one thread per core and thrashes on a four-core box for
     # frames this small. Two threads measurably lowers CPU at the same frame rate.
     cv2.setNumThreads(2)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    configure_logging()
     try:
         asyncio.run(run())
     except KeyboardInterrupt:

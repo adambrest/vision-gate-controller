@@ -1,16 +1,35 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app.journal import describe_source
 from app.models import GateTarget
 from app.vision import GATE_POLYGON, REFERENCE_RESOLUTION
+
+
+LOGGER = logging.getLogger(__name__)
+
+
+def ingress_user(request: Request) -> str | None:
+    """The Home Assistant user behind an Ingress request, as HA reports it."""
+    return (
+        request.headers.get("X-Remote-User-Display-Name")
+        or request.headers.get("X-Remote-User-Name")
+        or None
+    )
+
+
+def _refuse(what: str, user: str | None, reason: str) -> HTTPException:
+    LOGGER.warning("REFUSED %s from %s: %s", what, describe_source("web_ui", user), reason)
+    return HTTPException(status_code=409, detail=reason)
 
 
 def create_web_app(runtime: Any) -> FastAPI:
@@ -35,26 +54,29 @@ def create_web_app(runtime: Any) -> FastAPI:
         return _jpeg(runtime.latest_region)
 
     @app.post("/api/request/{target}", status_code=202)
-    async def request(target: GateTarget) -> dict[str, bool]:
+    async def request(target: GateTarget, http: Request) -> dict[str, bool]:
+        user = ingress_user(http)
+        what = f"{target.value} command"
         state = runtime.status_payload()
         if not state["available"]:
-            raise HTTPException(status_code=409, detail="Camera vision is unavailable")
+            raise _refuse(what, user, "Camera vision is unavailable")
         if state["is_moving"]:
-            raise HTTPException(status_code=409, detail="Gate is moving; controls are locked")
+            raise _refuse(what, user, "Gate is moving; controls are locked")
         if runtime.controller is not None and runtime.controller.active:
-            raise HTTPException(status_code=409, detail="A gate operation is already active")
-        runtime.start_request(target, source="web_ui")
+            raise _refuse(what, user, "A gate operation is already active")
+        runtime.start_request(target, source="web_ui", detail=user)
         return {"accepted": True}
 
     @app.post("/api/pulse", status_code=202)
-    async def pulse() -> dict[str, bool]:
+    async def pulse(http: Request) -> dict[str, bool]:
         """Deliberate override: one relay pulse, no target, no verification."""
+        user = ingress_user(http)
         state = runtime.status_payload()
         if state["is_moving"]:
-            raise HTTPException(status_code=409, detail="Gate is moving; controls are locked")
+            raise _refuse("Manual relay pulse", user, "Gate is moving; controls are locked")
         if runtime.controller is not None and runtime.controller.active:
-            raise HTTPException(status_code=409, detail="A gate operation is already active")
-        runtime.start_manual_pulse(source="web_ui")
+            raise _refuse("Manual relay pulse", user, "A gate operation is already active")
+        runtime.start_manual_pulse(source="web_ui", detail=user)
         return {"accepted": True}
 
     return app

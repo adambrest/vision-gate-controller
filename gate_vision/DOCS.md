@@ -52,7 +52,9 @@ and re-establishes state from camera observations. Verified commands require a
 known state, and commands are rejected while the gate is moving.
 
 Each explicit operation sends at most one pulse and verifies the result until
-its travel timeout. No retry or camera-triggered recovery is performed, including
+its travel timeout. Pressing the cover again while it shows opening or closing
+is a new operation: it pulses immediately, even mid-travel, and replaces the
+earlier one. No retry or camera-triggered recovery is performed, including
 when the gate stays partially open or at the wrong endpoint.
 
 Only commands received through the Home Assistant cover integration report
@@ -65,3 +67,26 @@ A single failed camera frame does not withdraw availability. The default camera
 offline threshold is fifteen seconds; missing references prevent monitoring
 immediately. Camera vision is not an obstruction sensor, and the gate’s physical
 safety systems remain authoritative.
+
+## Reading the log
+
+The app log is a journal of the gate, one line per event, in local time.
+Every gate movement appears as a `MOTION START` / `MOTION END` pair, which is
+also where the camera switches between 1 Hz and 4 Hz. `MOTION START` names the
+cause. If this app did not pulse the relay, the line is a warning reading
+`NOT this app`, followed by a line saying whether Home Assistant ran
+`script.main_gate_relay_pulse` just before the motion. If it did, the Home
+Assistant Logbook entry at that time names what ran it. If it did not, the gate
+was moved outside Home Assistant: a remote, keypad, button, or the gate
+controller itself.
+
+| Line | Meaning |
+| --- | --- |
+| `GATE OPEN  was CLOSED \| cause: ...` | A new endpoint was confirmed, with the motion that caused it |
+| `GATE CLOSED  unchanged after motion` | Something moved in view but the gate stayed put |
+| `HANG  gate stopped PARTIALLY OPEN` | The gate has been still for 10 s part way through travel |
+| `UNCERTAIN` | The gate is still, but no endpoint has been confirmed for 10 s |
+| `COMMAND` / `RESULT` / `REFUSED` | Commands from Home Assistant/HomeKit or the web UI, and how they ended |
+| `HA cover state: closed -> opening` | What Home Assistant and HomeKit were told |
+| `IGNORED retained MQTT command` | A stale retained command on the broker. Clear it as the line shows |
+| `Hourly summary` | Proof the app was running, with frame and motion counts |
