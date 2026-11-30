@@ -101,9 +101,12 @@ Pressing `cover.main_gate` again (from HomeKit or Home Assistant) while it shows
 `opening` or `closing` sends another pulse straight away, in either direction,
 even though the gate is moving. The earlier command ends as `SUPERSEDED` and the
 new one is verified in its place; the cover moves straight to the new target's
-`opening`/`closing` without falling back to an endpoint. This applies only once
-the first command has pulsed; web UI commands neither interrupt nor can be
-interrupted this way. On a toggle relay a mid-travel pulse usually stops or
+`opening`/`closing` without falling back to an endpoint. A press that arrives
+before the first command has pulsed (while it checks the camera or the relay
+request is in flight) is queued, not refused: it waits up to 15 seconds for
+that pulse, then pulses again. If the first command ends without pulsing, the
+queued press runs as an ordinary command. Web UI commands neither interrupt nor
+can be interrupted this way. On a toggle relay a mid-travel pulse usually stops or
 reverses the gate, depending on the gate controller.
 
 The default endpoint travel tolerance is 0.10 (previously 0.08). Existing options

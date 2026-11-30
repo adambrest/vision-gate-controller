@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.5
+
+- A HomeKit or Home Assistant press that lands before the previous press has
+  sent its pulse is no longer refused. It waits for that pulse, then pulses
+  again, so every press reaches the relay. A refused press left HomeKit showing
+  its own optimistic opening/closing until the next state update.
+
 ## 1.2.4
 
 - Replace the default logging with a gate journal. Each line records something

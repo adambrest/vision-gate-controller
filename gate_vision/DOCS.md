@@ -54,7 +54,8 @@ known state, and commands are rejected while the gate is moving.
 Each explicit operation sends at most one pulse and verifies the result until
 its travel timeout. Pressing the cover again while it shows opening or closing
 is a new operation: it pulses immediately, even mid-travel, and replaces the
-earlier one. No retry or camera-triggered recovery is performed, including
+earlier one. A press that lands while the earlier pulse is still being sent
+waits for it, then pulses again; every press sends one pulse. No retry or camera-triggered recovery is performed, including
 when the gate stays partially open or at the wrong endpoint.
 
 Only commands received through the Home Assistant cover integration report

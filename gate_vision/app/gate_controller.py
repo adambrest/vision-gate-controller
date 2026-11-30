@@ -20,6 +20,9 @@ from app.vision import RollingVision
 
 
 LOGGER = logging.getLogger(__name__)
+# How long a follow-on press waits for the earlier one to send its pulse. The
+# relay request itself times out after 10 seconds.
+FOLLOW_ON_WAIT_SECONDS = 15.0
 
 
 class Relay(Protocol):
@@ -55,6 +58,9 @@ class GateController:
         # command is taking the lock over from it.
         self._task: asyncio.Task[object] | None = None
         self._handoff = False
+        # Set and replaced on every operation change, so a waiting follow-on
+        # press wakes when the running operation moves on.
+        self._changed = asyncio.Event()
 
     @property
     def active(self) -> bool:
@@ -72,14 +78,7 @@ class GateController:
         source: str = "home_assistant",
         detail: str | None = None,
     ) -> OperationResult:
-        took_over = False
-        if self._lock.locked():
-            took_over = await self._take_over(source)
-            if not took_over:
-                self._refuse(f"{target.value} command", source, detail)
-                raise OperationInProgressError("A gate operation is already in progress")
-        else:
-            await self._lock.acquire()
+        took_over = await self._acquire(target, source, detail)
         # Accepting the request is what makes the cover opening/closing, so the
         # operation is recorded and pushed before any camera work is awaited.
         self.operation = Operation(
@@ -127,14 +126,42 @@ class GateController:
                 self._lock.release()
                 await self._notify()
 
+    async def _acquire(self, target: GateTarget, source: str, detail: str | None) -> bool:
+        """Take the operation lock; True when it was handed over by a running press.
+
+        A Home Assistant/HomeKit press that lands while an earlier one is still
+        checking state or sending its pulse is not refused: it waits for that
+        pulse to go out, then takes over and pulses again. If the earlier
+        operation ends without pulsing, the press runs as a normal command.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + FOLLOW_ON_WAIT_SECONDS
+        while self._lock.locked():
+            if await self._take_over(source):
+                return True
+            changed = self._changed
+            remaining = deadline - loop.time()
+            if not self._follow_on_can_wait(source) or remaining <= 0:
+                self._refuse(f"{target.value} command", source, detail)
+                raise OperationInProgressError("A gate operation is already in progress")
+            try:
+                await asyncio.wait_for(changed.wait(), remaining)
+            except TimeoutError:
+                pass
+        await self._lock.acquire()
+        return False
+
+    def _follow_on_can_wait(self, source: str) -> bool:
+        return source == "home_assistant" and self.operation.source == "home_assistant"
+
     async def _take_over(self, source: str) -> bool:
         """Let a repeat Home Assistant/HomeKit press interrupt its own operation.
 
         While the cover shows opening or closing, pressing it again must reach
         the gate: the user can see it travelling and wants the relay pulsed
         again. Only an operation that has already pulsed and is waiting for the
-        camera is interrupted; one still checking state or sending its pulse
-        finishes first. Web UI operations are never interrupted this way.
+        camera is interrupted; a press that lands earlier waits in `_acquire`
+        until it gets there. Web UI operations are never interrupted this way.
         """
         operation = self.operation
         old = self._task
@@ -342,6 +369,8 @@ class GateController:
         self.events.append({"timestamp": datetime.now(UTC).isoformat(), "message": message})
 
     async def _notify(self) -> None:
+        changed, self._changed = self._changed, asyncio.Event()
+        changed.set()
         if self.on_change is None:
             return
         result = self.on_change()

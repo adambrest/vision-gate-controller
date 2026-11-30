@@ -211,8 +211,8 @@ async def test_web_ui_cannot_interrupt_a_home_assistant_operation() -> None:
 
 
 @pytest.mark.asyncio
-async def test_repeat_press_before_the_first_pulse_is_refused() -> None:
-    """Only an operation that has already pulsed can be pressed again."""
+async def test_repeat_press_before_the_first_pulse_waits_then_pulses_again() -> None:
+    """A press during the first pulse is queued behind it, not refused."""
     vision, relay = RollingVision(), FakeRelay()
     await add(vision, GatePosition.CLOSED, 3)
     release = asyncio.Event()
@@ -223,16 +223,65 @@ async def test_repeat_press_before_the_first_pulse_is_refused() -> None:
             return await super().pulse_gate()
 
     relay = SlowRelay()
-    gate = controller(relay, vision)
+    gate = controller(relay, vision, timeout=5)
     first = asyncio.create_task(gate.request_state(GateTarget.OPEN))
     await asyncio.sleep(0.01)
-    with pytest.raises(OperationInProgressError):
-        await gate.request_state(GateTarget.OPEN)
+    second = asyncio.create_task(gate.request_state(GateTarget.OPEN))
+    await asyncio.sleep(0.01)
+    assert len(relay.pulses) == 0
+    assert not second.done()
     release.set()
+    await wait_for_pulses(relay, 2)
+    assert await first == OperationResult.SUPERSEDED
+    assert gate.requested_target is GateTarget.OPEN
+    second.cancel()
+    await asyncio.gather(second, return_exceptions=True)
+    assert gate.active is False
+
+
+@pytest.mark.asyncio
+async def test_rapid_presses_each_send_one_pulse() -> None:
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.CLOSED, 3)
+    gate = controller(relay, vision, timeout=5)
+    tasks = [
+        asyncio.create_task(gate.request_state(target))
+        for target in (GateTarget.OPEN, GateTarget.OPEN, GateTarget.OPEN)
+    ]
+    await wait_for_pulses(relay, 3)
+    assert await tasks[0] == OperationResult.SUPERSEDED
+    assert await tasks[1] == OperationResult.SUPERSEDED
+    assert gate.requested_target is GateTarget.OPEN
+    await add(vision, GatePosition.OPEN, 3)
+    assert await tasks[2] == OperationResult.SUCCESS
+    assert len(relay.pulses) == 3
+
+
+@pytest.mark.asyncio
+async def test_press_after_a_no_pulse_result_runs_as_a_normal_command() -> None:
+    """If the first press ends without pulsing, the queued one validates afresh."""
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.OPEN, 3)
+    gate = controller(relay, vision)
+    first = asyncio.create_task(gate.request_state(GateTarget.OPEN))
+    second = asyncio.create_task(gate.request_state(GateTarget.OPEN))
+    assert await first == OperationResult.ALREADY_AT_TARGET
+    assert await second == OperationResult.ALREADY_AT_TARGET
+    assert relay.pulses == []
+
+
+@pytest.mark.asyncio
+async def test_home_assistant_press_during_a_web_ui_operation_is_refused() -> None:
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.CLOSED, 3)
+    gate = controller(relay, vision)
+    first = asyncio.create_task(gate.request_state(GateTarget.OPEN, source="web_ui"))
     await wait_for_pulses(relay, 1)
+    with pytest.raises(OperationInProgressError):
+        await gate.request_state(GateTarget.CLOSED)
+    assert len(relay.pulses) == 1
     first.cancel()
     await asyncio.gather(first, return_exceptions=True)
-    assert len(relay.pulses) == 1
 
 
 def test_restart_constructs_idle_controller() -> None:
