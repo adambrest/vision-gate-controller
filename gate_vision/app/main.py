@@ -48,6 +48,7 @@ class Runtime:
         self.confirmed_state = GatePosition.UNKNOWN
         self.confirmation_current = False
         self._last_cover_endpoint = GatePosition.UNKNOWN
+        self._endpoint_operation: Operation | None = None
         self.availability = Availability(settings.camera_unavailable_after_seconds)
         self.latest_frame: np.ndarray | None = None
         self.latest_region: np.ndarray | None = None
@@ -94,6 +95,17 @@ class Runtime:
     def effective_cover_state(self) -> str:
         """The one place the Home Assistant cover state is decided."""
         controller = self.controller
+        if controller is not None:
+            operation = controller.operation
+            if (
+                operation is not self._endpoint_operation
+                and operation.result is OperationResult.SUCCESS
+                and operation.target is not None
+            ):
+                # The controller saw the gate arrive; that is a completed
+                # endpoint even before rolling confirmation catches up.
+                self._endpoint_operation = operation
+                self._last_cover_endpoint = GatePosition(operation.target.value)
         if self.confirmation_current and not self.latest_observation.is_moving:
             if self.confirmed_state in (GatePosition.OPEN, GatePosition.CLOSED):
                 self._last_cover_endpoint = self.confirmed_state

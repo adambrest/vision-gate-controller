@@ -325,3 +325,29 @@ async def test_manual_pulse_is_rejected_while_another_operation_runs() -> None:
         await gate.manual_pulse()
     first.cancel()
     await asyncio.gather(first, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_two_still_frames_at_the_hold_bar_complete_the_command() -> None:
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.OPEN, 3)
+    gate = controller(relay, vision, timeout=5)
+    task = asyncio.create_task(gate.request_state(GateTarget.CLOSED))
+    await wait_for_pulses(relay, 1)
+    await add(vision, GatePosition.PARTIALLY_OPEN, 2, moving=True)
+    for _ in range(2):
+        await vision.add(Observation(GatePosition.CLOSED, 0.72))
+    assert await asyncio.wait_for(task, timeout=1) == OperationResult.SUCCESS
+
+
+@pytest.mark.asyncio
+async def test_one_settled_frame_or_low_confidence_does_not_complete_the_command() -> None:
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.OPEN, 3)
+    gate = controller(relay, vision, timeout=0.3)
+    task = asyncio.create_task(gate.request_state(GateTarget.CLOSED))
+    await wait_for_pulses(relay, 1)
+    await add(vision, GatePosition.PARTIALLY_OPEN, 2, moving=True)
+    await vision.add(Observation(GatePosition.CLOSED, 0.72))
+    await vision.add(Observation(GatePosition.CLOSED, 0.60))
+    assert await task == OperationResult.ABORTED_UNCERTAIN

@@ -238,3 +238,33 @@ def test_endpoint_tolerance_migrates_old_default_and_preserves_custom_values(tmp
     options = tmp_path / "options.json"
     options.write_text(json.dumps({"endpoint_travel_tolerance": stored}), encoding="utf-8")
     assert Settings.from_options(options).endpoint_travel_tolerance == expected
+
+
+@pytest.mark.asyncio
+async def test_per_frame_diagnostics_do_not_republish_attributes() -> None:
+    """Each attribute change is a Home Assistant state change and HomeKit update."""
+    status = {
+        "available": True,
+        "cover_state": "open",
+        "vision_state": "OPEN",
+        "confidence": 0.98,
+        "last_camera_frame_time": "t0",
+        "recent_observations": [{"position": "OPEN"}],
+    }
+    mqtt = MqttCover(lambda: status)
+    client = Client()
+    mqtt._client = client
+
+    await mqtt.publish()
+    for second in range(1, 5):
+        status["confidence"] = 0.98 - second / 100
+        status["last_camera_frame_time"] = f"t{second}"
+        await mqtt.publish()
+    assert len(messages(client, ATTRIBUTES_TOPIC)) == 1
+    attributes = json.loads(messages(client, ATTRIBUTES_TOPIC)[0])
+    assert "confidence" not in attributes
+    assert "recent_observations" not in attributes
+
+    status["vision_state"] = "MOVING"
+    await mqtt.publish()
+    assert len(messages(client, ATTRIBUTES_TOPIC)) == 2

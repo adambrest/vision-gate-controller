@@ -27,14 +27,16 @@ icon-selection logic, so icons are changed entirely in Home Assistant.
 | --- | --- |
 | `open` | Last completed endpoint confirmed by the camera is OPEN. |
 | `closed` | Last completed endpoint confirmed by the camera is CLOSED. |
-| `opening` | An OPEN command received through the Home Assistant cover is active. |
-| `closing` | A CLOSE command received through the Home Assistant cover is active. |
+| `opening` | An OPEN command received through the Home Assistant cover is pulsing or waiting for the gate. |
+| `closing` | A CLOSE command received through the Home Assistant cover is pulsing or waiting for the gate. |
 | `unknown` | No completed endpoint has been confirmed since startup. |
 | `unavailable` | Home Assistant's own state when availability is withdrawn. |
 
 `get_effective_cover_state()` in `app/cover_state.py` resolves the cover state.
-Only active Home Assistant cover commands report `opening` or `closing`, immediately
-on acceptance. HomeKit commands arrive through this same cover integration;
+Only Home Assistant cover commands report `opening` or `closing`, from the
+moment their relay pulse is sent. A command that ends without a pulse (already
+at target, camera state unknown, gate moving) never reports them, so the cover
+does not flash `opening` -> `open`. HomeKit commands arrive through this same cover integration;
 the MQTT command does not identify whether HomeKit or Home Assistant originated it.
 Physical buttons and Ingress controls keep the last completed endpoint visible
 until rolling camera confirmation establishes the next endpoint. Motion, partial
@@ -42,8 +44,12 @@ positions, and uncertain frames remain available in diagnostics.
 
 Custom states such as `partial`, `moving`, `fault`, `stopped`, or `error` are
 never emitted. They exist internally and are exposed as attributes only:
-`vision_state`, `raw_state`, `confirmed_state`, `controller_state`,
-`target_state`, `confidence`, `fault`, `fault_reason`, and `last_result`. A
+`vision_state`, `confirmed_state`, `is_moving`, `controller_state`,
+`controller_status`, `target_state`, `fault`, `fault_reason`, `last_result`
+and a few more (`ATTRIBUTE_KEYS` in `app/mqtt_cover.py`). Attributes are
+published only when one of them changes. Per-frame values such as confidence,
+scores and recent frames stay on the web UI: sending them made every camera
+frame a Home Assistant state change and a HomeKit bridge update. A
 gate stopped mid-travel therefore holds its last completed cover state with
 `vision_state: PARTIAL`, `fault: true`, and
 `fault_reason: gate_stopped_mid_travel`.
@@ -93,7 +99,11 @@ while the gate is moving, and while another operation is running.
 
 Each explicit request sends at most one relay pulse. The controller waits up to
 `gate_travel_timeout_seconds` for the target, then ends verification without
-sending another pulse. A gate that stops mid-travel or remains at the wrong
+sending another pulse. The target counts as reached once two consecutive still
+frames read it at 0.70 confidence or more (the bar that holds a confirmation),
+or once rolling confirmation acquires it. That success sets the cover's
+endpoint straight away, so the cover does not wait for the stricter
+three-frames-at-0.80 confirmation. A gate that stops mid-travel or remains at the wrong
 endpoint is left alone. Camera observations never initiate gate commands; the
 relay is only ever pulsed by an OPEN/CLOSE command or the manual pulse button.
 

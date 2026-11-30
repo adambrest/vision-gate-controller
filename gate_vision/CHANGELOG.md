@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.6
+
+- End `opening`/`closing` as soon as the gate has stopped at its target: two
+  consecutive still frames reading the target at 0.70 confidence or more. It
+  previously waited for full rolling confirmation (three frames at 0.80), and
+  when that never came Home Assistant showed `closing` until the 35 second
+  timeout and then fell back to the old endpoint. A successful command now sets
+  the cover's endpoint directly.
+- Report `opening`/`closing` only once a pulse is being sent. A press that ends
+  without one (already at target, camera unsure, gate moving) no longer flashes
+  `opening` -> `open`.
+- Publish a short set of attributes, and only when they change. Per-frame
+  scores, timestamps and recent frames made every camera frame a Home Assistant
+  state change, a recorder write and a HomeKit bridge update. They remain on
+  the web UI.
+
 ## 1.2.5
 
 - A HomeKit or Home Assistant press that lands before the previous press has
