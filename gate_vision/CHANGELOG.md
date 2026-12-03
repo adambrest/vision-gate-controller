@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.7
+
+- Restore `app/gate_controller.py` and `app/mqtt_cover.py`, which 1.2.6 was
+  published without, so the app failed at startup. Behaviour is as described
+  for 1.2.6.
+
 ## 1.2.6
 
 - End `opening`/`closing` as soon as the gate has stopped at its target: two
