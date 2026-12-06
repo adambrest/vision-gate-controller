@@ -63,6 +63,10 @@ class OperationResult(StrEnum):
     FAILED_AFTER_3_ATTEMPTS = "FAILED_AFTER_3_ATTEMPTS"
     MANUAL_PULSE_SENT = "MANUAL_PULSE_SENT"
     SUPERSEDED = "SUPERSEDED"
+    # The camera contradicted the command for MISMATCH_SECONDS, so the command
+    # was dropped and the gate left for a person to deal with.
+    OTHER_ENDPOINT = "OTHER_ENDPOINT"
+    STOPPED_PART_WAY = "STOPPED_PART_WAY"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +103,9 @@ class Operation:
     started_at: datetime | None = None
     completed_at: datetime | None = None
     last_relay_pulse: datetime | None = None
+    # The endpoint the camera showed when the operation ended, when it ended
+    # on one. The cover reports this, not the endpoint that was asked for.
+    endpoint: GatePosition | None = None
 
     def payload(self) -> dict[str, object]:
         return {

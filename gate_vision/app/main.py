@@ -97,15 +97,16 @@ class Runtime:
         controller = self.controller
         if controller is not None:
             operation = controller.operation
-            if (
-                operation is not self._endpoint_operation
-                and operation.result is OperationResult.SUCCESS
-                and operation.target is not None
+            if operation is not self._endpoint_operation and operation.endpoint in (
+                GatePosition.OPEN,
+                GatePosition.CLOSED,
             ):
-                # The controller saw the gate arrive; that is a completed
-                # endpoint even before rolling confirmation catches up.
+                # The controller saw where the gate ended up: the target, or
+                # the other endpoint when the camera contradicted the command.
+                # That is a completed endpoint even before rolling
+                # confirmation catches up.
                 self._endpoint_operation = operation
-                self._last_cover_endpoint = GatePosition(operation.target.value)
+                self._last_cover_endpoint = operation.endpoint
         if self.confirmation_current and not self.latest_observation.is_moving:
             if self.confirmed_state in (GatePosition.OPEN, GatePosition.CLOSED):
                 self._last_cover_endpoint = self.confirmed_state

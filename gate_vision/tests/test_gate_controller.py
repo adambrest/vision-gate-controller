@@ -351,3 +351,83 @@ async def test_one_settled_frame_or_low_confidence_does_not_complete_the_command
     await vision.add(Observation(GatePosition.CLOSED, 0.72))
     await vision.add(Observation(GatePosition.CLOSED, 0.60))
     assert await task == OperationResult.ABORTED_UNCERTAIN
+
+
+async def feed(vision: RollingVision, position: GatePosition, seconds: float, **kwargs) -> None:
+    """Camera frames arriving over real time, as the mismatch timer needs."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + seconds
+    while loop.time() < end:
+        await add(vision, position, **kwargs)
+        await asyncio.sleep(0.01)
+
+
+def mismatch_controller(relay: FakeRelay, vision: RollingVision) -> GateController:
+    return GateController(relay, vision, travel_timeout_seconds=5, mismatch_seconds=0.1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("start,target", [
+    (GatePosition.CLOSED, GateTarget.OPEN),
+    (GatePosition.OPEN, GateTarget.CLOSED),
+])
+async def test_gate_still_at_the_other_endpoint_drops_the_command(start, target) -> None:
+    """Opening while the camera shows closed (or the reverse) ends on the camera's word."""
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, start, 3)
+    gate = mismatch_controller(relay, vision)
+    task = asyncio.create_task(gate.request_state(target))
+    await wait_for_pulses(relay, 1)
+    assert gate.requested_target is target
+    await feed(vision, start, 0.3)
+    assert await asyncio.wait_for(task, timeout=1) == OperationResult.OTHER_ENDPOINT
+    assert gate.operation.endpoint is start
+    assert gate.requested_target is None
+    assert not gate.active
+    assert len(relay.pulses) == 1
+
+
+@pytest.mark.asyncio
+async def test_gate_stopped_part_way_drops_the_command() -> None:
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.CLOSED, 3)
+    gate = mismatch_controller(relay, vision)
+    task = asyncio.create_task(gate.request_state(GateTarget.OPEN))
+    await wait_for_pulses(relay, 1)
+    await add(vision, GatePosition.PARTIALLY_OPEN, 2, moving=True)
+    await feed(vision, GatePosition.PARTIALLY_OPEN, 0.3)
+    assert await asyncio.wait_for(task, timeout=1) == OperationResult.STOPPED_PART_WAY
+    assert gate.operation.endpoint is None
+    assert not gate.active
+    assert len(relay.pulses) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_gate_that_keeps_moving_is_not_a_mismatch() -> None:
+    """Motion restarts the clock, and a slow start still ends in success."""
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.CLOSED, 3)
+    gate = mismatch_controller(relay, vision)
+    task = asyncio.create_task(gate.request_state(GateTarget.OPEN))
+    await wait_for_pulses(relay, 1)
+    await feed(vision, GatePosition.CLOSED, 0.05)
+    await feed(vision, GatePosition.PARTIALLY_OPEN, 0.3, moving=True)
+    assert not task.done()
+    await add(vision, GatePosition.OPEN, 3)
+    assert await asyncio.wait_for(task, timeout=1) == OperationResult.SUCCESS
+    assert gate.operation.endpoint is GatePosition.OPEN
+
+
+@pytest.mark.asyncio
+async def test_press_from_part_way_ends_on_the_endpoint_the_camera_sees() -> None:
+    """A toggle from a stopped gate may run either way; the camera decides the state."""
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.PARTIALLY_OPEN, 3)
+    gate = mismatch_controller(relay, vision)
+    task = asyncio.create_task(gate.request_state(GateTarget.OPEN))
+    await wait_for_pulses(relay, 1)
+    await add(vision, GatePosition.PARTIALLY_OPEN, 2, moving=True)
+    await feed(vision, GatePosition.CLOSED, 0.3)
+    assert await asyncio.wait_for(task, timeout=1) == OperationResult.OTHER_ENDPOINT
+    assert gate.operation.endpoint is GatePosition.CLOSED
+    assert len(relay.pulses) == 1

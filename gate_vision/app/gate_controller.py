@@ -42,6 +42,11 @@ ChangeCallback = Callable[[], Awaitable[None] | None]
 # had stopped, until the travel timeout.
 ARRIVED_FRAMES = 2
 ARRIVED_CONFIDENCE = 0.70
+# How long the camera may contradict a command before the command is dropped:
+# the gate standing still at the other endpoint, or stopped part way. Nothing
+# is pulsed in response. The cover stops claiming opening/closing and reports
+# what the camera shows, so a person can see the mismatch and sort it out.
+MISMATCH_SECONDS = 5.0
 
 
 def _reached(snapshot: VisionSnapshot, target: GatePosition) -> bool:
@@ -72,11 +77,13 @@ class GateController:
         vision: RollingVision,
         *,
         travel_timeout_seconds: float = 35.0,
+        mismatch_seconds: float = MISMATCH_SECONDS,
         on_change: ChangeCallback | None = None,
     ) -> None:
         self.relay = relay
         self.vision = vision
         self.travel_timeout_seconds = travel_timeout_seconds
+        self.mismatch_seconds = mismatch_seconds
         self.on_change = on_change
         self.operation = Operation()
         self.events: deque[dict[str, str]] = deque(maxlen=100)
@@ -335,11 +342,29 @@ class GateController:
         self.operation.status = f"Waiting for confirmed {target.value}"
         await self._notify()
 
-        if await self._wait_after_pulse(target_position):
+        seen = await self._wait_after_pulse(target_position)
+        if seen is target_position:
+            self.operation.endpoint = target_position
             return await self._finish(
                 OperationResult.SUCCESS,
                 ControllerState.SUCCESS,
                 f"Gate confirmed {target.value}",
+            )
+        held = format_duration(self.mismatch_seconds)
+        if seen is GatePosition.PARTIALLY_OPEN:
+            return await self._finish(
+                OperationResult.STOPPED_PART_WAY,
+                ControllerState.ABORTED,
+                f"Gate stopped part way for {held}; command dropped, no further pulse sent",
+            )
+        if seen is not None:
+            # The camera, not the command, says where the gate is.
+            self.operation.endpoint = seen
+            return await self._finish(
+                OperationResult.OTHER_ENDPOINT,
+                ControllerState.ABORTED,
+                f"Camera showed the gate {seen.value} for {held} after a {target.value} "
+                "command; command dropped, no further pulse sent",
             )
         return await self._finish(
             OperationResult.ABORTED_UNCERTAIN,
@@ -347,20 +372,43 @@ class GateController:
             "Target not confirmed before timeout; no further pulse sent",
         )
 
-    async def _wait_after_pulse(self, target: GatePosition) -> bool:
+    async def _wait_after_pulse(self, target: GatePosition) -> GatePosition | None:
+        """Where the camera says the pulse left the gate, or None on timeout.
+
+        The target as soon as the gate has settled there. The other endpoint,
+        or PARTIALLY_OPEN, once the gate has stood still there for
+        `mismatch_seconds`: the camera contradicts the command, so the command
+        is dropped rather than left showing opening/closing.
+        """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.travel_timeout_seconds
+        other = GatePosition.CLOSED if target is GatePosition.OPEN else GatePosition.OPEN
+        held: GatePosition | None = None
+        held_since = 0.0
         snapshot = await self.vision.snapshot()
         while True:
             if _reached(snapshot, target):
-                return True
-            remaining = deadline - loop.time()
+                return target
+            latest = snapshot.latest
+            now = loop.time()
+            if (
+                latest.position in (other, GatePosition.PARTIALLY_OPEN)
+                and not latest.is_moving
+                and latest.confidence >= ARRIVED_CONFIDENCE
+            ):
+                if latest.position is not held:
+                    held, held_since = latest.position, now
+                elif now - held_since >= self.mismatch_seconds:
+                    return held
+            else:
+                held = None
+            remaining = deadline - now
             if remaining <= 0:
-                return False
+                return None
             try:
                 snapshot = await self.vision.wait_for_update(snapshot.version, remaining)
             except TimeoutError:
-                return False
+                return None
 
     async def _finish(
         self,

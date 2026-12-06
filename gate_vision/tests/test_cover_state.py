@@ -484,3 +484,26 @@ async def test_press_that_sends_no_pulse_never_reports_opening() -> None:
 
     assert result is OperationResult.ALREADY_AT_TARGET
     assert set(seen) == {"open"}
+
+
+@pytest.mark.asyncio
+async def test_cover_reports_the_camera_endpoint_when_a_command_is_contradicted() -> None:
+    """Opening, but the camera shows the gate closed: stop saying opening."""
+    harness = Harness()
+    harness.controller.relay = InstantRelay()
+    harness.controller.mismatch_seconds = 0.05
+    runtime = build_runtime(harness, Clock())
+    await harness.see(GatePosition.PARTIALLY_OPEN, 3)
+    await harness.see(GatePosition.OPEN, 3)
+    assert sync(runtime, harness)["cover_state"] == "open"
+    await harness.see(GatePosition.PARTIALLY_OPEN, 3)
+
+    task = await harness.request(GateTarget.OPEN)
+    assert sync(runtime, harness)["cover_state"] == "opening"
+    await harness.see(GatePosition.PARTIALLY_OPEN, 2, moving=True)
+    # It ran the other way and stopped closed, below the 0.80 confirmation bar.
+    await harness.see(GatePosition.CLOSED, 1, confidence=0.74)
+    await asyncio.sleep(0.1)
+    await harness.see(GatePosition.CLOSED, 1, confidence=0.74)
+    assert await task == OperationResult.OTHER_ENDPOINT
+    assert sync(runtime, harness)["cover_state"] == "closed"

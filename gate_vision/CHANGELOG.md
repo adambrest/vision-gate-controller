@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.9
+
+- Drop a command the camera contradicts. If the cover shows `opening` but the
+  gate stands still and closed for 5 seconds (or `closing` and it stands open),
+  the command ends as `OTHER_ENDPOINT` and the cover reports the endpoint the
+  camera shows. It previously showed `opening`/`closing` until the 35 second
+  timeout and then fell back to the endpoint it started from.
+- Drop a command when the gate stops part way for 5 seconds. It ends as
+  `STOPPED_PART_WAY` and the cover returns to its last completed endpoint, with
+  `fault_reason: gate_stopped_mid_travel`.
+- No pulse is sent in either case. The gate is left as it is for a person to
+  work, and both results are logged as warnings.
+- A press from a stopped, part-way gate can run either direction on a toggle
+  relay. The cover now ends on the endpoint the camera sees, not the one the
+  press asked for.
+
 ## 1.2.8
 
 - Republish the cover attributes once a second with a `heartbeat` timestamp,

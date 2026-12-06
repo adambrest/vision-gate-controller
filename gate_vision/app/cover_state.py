@@ -27,6 +27,8 @@ FAULT_REASONS: dict[OperationResult, str] = {
     OperationResult.ABORTED_UNCERTAIN: "camera_evidence_uncertain",
     OperationResult.GATE_MOVING: "gate_moving_when_commanded",
     OperationResult.STATE_UNKNOWN: "gate_state_unknown_when_commanded",
+    OperationResult.OTHER_ENDPOINT: "gate_at_other_endpoint_after_command",
+    OperationResult.STOPPED_PART_WAY: "gate_stopped_mid_travel",
 }
 # A manual pulse is a deliberate override, not a fault.
 NON_FAULT_RESULTS = {

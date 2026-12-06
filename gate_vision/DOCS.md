@@ -58,6 +58,13 @@ earlier one. A press that lands while the earlier pulse is still being sent
 waits for it, then pulses again; every press sends one pulse. No retry or camera-triggered recovery is performed, including
 when the gate stays partially open or at the wrong endpoint.
 
+A command the camera contradicts is dropped after 5 seconds without another
+pulse: the gate standing still at the other endpoint ends it as
+`OTHER_ENDPOINT` and the cover reports the endpoint the camera shows; the gate
+stopped part way ends it as `STOPPED_PART_WAY` and the cover returns to its
+last completed endpoint. A press from a part-way gate can run either way, so
+the cover ends on whichever endpoint the camera then sees.
+
 Only commands received through the Home Assistant cover integration report
 opening or closing to HomeKit. Physical-button and Ingress travel retain the last
 completed endpoint until a new endpoint is confirmed. HomeKit and Home Assistant
