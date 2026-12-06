@@ -47,9 +47,10 @@ never emitted. They exist internally and are exposed as attributes only:
 `vision_state`, `confirmed_state`, `is_moving`, `controller_state`,
 `controller_status`, `target_state`, `fault`, `fault_reason`, `last_result`
 and a few more (`ATTRIBUTE_KEYS` in `app/mqtt_cover.py`). Attributes are
-published only when one of them changes. Per-frame values such as confidence,
-scores and recent frames stay on the web UI: sending them made every camera
-frame a Home Assistant state change and a HomeKit bridge update. A
+published when one of them changes, and otherwise once a second with a fresh
+`heartbeat` timestamp. Each publish is a Home Assistant state change, which
+makes the HomeKit bridge set its door state again from the cover. Per-frame
+values such as confidence, scores and recent frames stay on the web UI. A
 gate stopped mid-travel therefore holds its last completed cover state with
 `vision_state: PARTIAL`, `fault: true`, and
 `fault_reason: gate_stopped_mid_travel`.

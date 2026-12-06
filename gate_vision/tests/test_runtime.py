@@ -251,7 +251,7 @@ async def test_per_frame_diagnostics_do_not_republish_attributes() -> None:
         "last_camera_frame_time": "t0",
         "recent_observations": [{"position": "OPEN"}],
     }
-    mqtt = MqttCover(lambda: status)
+    mqtt = MqttCover(lambda: status, clock=lambda: 0.0)
     client = Client()
     mqtt._client = client
 
@@ -268,3 +268,39 @@ async def test_per_frame_diagnostics_do_not_republish_attributes() -> None:
     status["vision_state"] = "MOVING"
     await mqtt.publish()
     assert len(messages(client, ATTRIBUTES_TOPIC)) == 2
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_republishes_attributes_for_the_homekit_bridge(monkeypatch) -> None:
+    """A steady gate still gives Home Assistant a state change every heartbeat."""
+    import app.mqtt_cover as module
+
+    now = [0.0]
+    stamps = iter(f"stamp-{index}" for index in range(10))
+
+    class FakeDatetime:
+        @staticmethod
+        def now(tz: object) -> "FakeDatetime":
+            return FakeDatetime()
+
+        def isoformat(self, timespec: str = "seconds") -> str:
+            return next(stamps)
+
+    monkeypatch.setattr(module, "datetime", FakeDatetime)
+    status = {"available": True, "cover_state": "closed", "vision_state": "CLOSED"}
+    mqtt = MqttCover(lambda: status, heartbeat_seconds=1.0, clock=lambda: now[0])
+    client = Client()
+    mqtt._client = client
+
+    for moment in (0.0, 0.25, 0.5, 0.75):  # four frames inside one heartbeat
+        now[0] = moment
+        await mqtt.publish()
+    assert len(messages(client, ATTRIBUTES_TOPIC)) == 1
+
+    now[0] = 1.0
+    await mqtt.publish()
+    now[0] = 2.1
+    await mqtt.publish()
+    published = [json.loads(item) for item in messages(client, ATTRIBUTES_TOPIC)]
+    assert [item["heartbeat"] for item in published] == ["stamp-0", "stamp-1", "stamp-2"]
+    assert messages(client, STATE_TOPIC) == ["closed"]

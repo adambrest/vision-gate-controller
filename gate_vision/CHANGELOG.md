@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.8
+
+- Republish the cover attributes once a second with a `heartbeat` timestamp,
+  even when nothing else has changed. Each one is a Home Assistant state
+  change, so the HomeKit bridge sets its target and current door state again
+  from the cover. Since 1.2.6 attributes were published only on change, and a
+  HomeKit tile left on Opening.../Closing... stayed there until the gate next
+  changed state. Per-frame scores and recent frames are still not published.
+
 ## 1.2.7
 
 - Restore `app/gate_controller.py` and `app/mqtt_cover.py`, which 1.2.6 was
