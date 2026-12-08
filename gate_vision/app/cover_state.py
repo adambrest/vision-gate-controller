@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 from app.models import (
     CoverState,
@@ -45,11 +46,20 @@ def get_effective_cover_state(
     confirmation_current: bool,
     last_endpoint: GatePosition = GatePosition.UNKNOWN,
     is_moving: bool = False,
+    observed_target: GateTarget | None = None,
 ) -> CoverState:
-    """Only integration commands report motion; otherwise hold a completed endpoint."""
+    """A command or camera-seen travel reports motion; otherwise hold an endpoint.
+
+    `active_target` is a Home Assistant cover command whose pulse is going out.
+    `observed_target` is travel the camera saw without one (`ObservedTravel`).
+    """
     if active_target is GateTarget.OPEN:
         return CoverState.OPENING
     if active_target is GateTarget.CLOSED:
+        return CoverState.CLOSING
+    if observed_target is GateTarget.OPEN:
+        return CoverState.OPENING
+    if observed_target is GateTarget.CLOSED:
         return CoverState.CLOSING
     if confirmation_current and not is_moving:
         if confirmed is GatePosition.OPEN:
@@ -61,6 +71,76 @@ def get_effective_cover_state(
     if last_endpoint is GatePosition.CLOSED:
         return CoverState.CLOSED
     return CoverState.UNKNOWN
+
+
+@dataclass(slots=True)
+class ObservedTravel:
+    """Gate travel the camera sees that no Home Assistant command explains.
+
+    A remote, the physical button or the web UI moves the gate without the
+    cover being asked. Home Assistant and HomeKit are then told `opening` or
+    `closing` when the gate leaves its endpoint, and the endpoint when it
+    arrives, so a move is two state changes and not one at the very end.
+
+    Travel starts on a moving frame that no longer reads as the last completed
+    endpoint, so a vehicle passing an open gate does not start it. The
+    direction is away from that endpoint; a toggle relay gives no other clue.
+    Travel ends when an endpoint is confirmed, when the gate has stood still
+    for `settle_seconds` without one (the cover then falls back to its last
+    completed endpoint), or after `timeout_seconds`.
+    """
+
+    settle_seconds: float = 5.0
+    timeout_seconds: float = 35.0
+    target: GateTarget | None = None
+    _started_at: datetime | None = None
+    _still_since: datetime | None = None
+    # Motion outlasted the timeout. Nothing restarts until the scene is still.
+    _expired: bool = False
+
+    def update(
+        self,
+        observation: Observation,
+        *,
+        last_endpoint: GatePosition,
+        at_endpoint: bool,
+    ) -> GateTarget | None:
+        now = observation.timestamp
+        if not observation.is_moving:
+            self._expired = False
+        if at_endpoint:
+            self.reset()
+            return None
+        if self.target is None:
+            if (
+                observation.is_moving
+                and not self._expired
+                and last_endpoint in (GatePosition.OPEN, GatePosition.CLOSED)
+                and observation.position is not last_endpoint
+            ):
+                self.target = (
+                    GateTarget.OPEN if last_endpoint is GatePosition.CLOSED else GateTarget.CLOSED
+                )
+                self._started_at = now
+                self._still_since = None
+            return self.target
+        assert self._started_at is not None
+        if (now - self._started_at).total_seconds() >= self.timeout_seconds:
+            self.reset()
+            self._expired = observation.is_moving
+            return None
+        if observation.is_moving:
+            self._still_since = None
+        elif self._still_since is None:
+            self._still_since = now
+        elif (now - self._still_since).total_seconds() >= self.settle_seconds:
+            self.reset()
+        return self.target
+
+    def reset(self) -> None:
+        self.target = None
+        self._started_at = None
+        self._still_since = None
 
 
 def get_vision_state(

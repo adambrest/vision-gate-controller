@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.10
+
+- Report `opening`/`closing` again for travel the camera sees without a cover
+  command (remote, physical button, web UI), then the endpoint the gate is
+  confirmed at. Since 1.2.3 such a move reached Home Assistant and HomeKit as
+  one state change at the very end; it is now one at the start and one at the
+  end.
+- Travel starts on a moving frame that no longer reads as the last completed
+  endpoint, so a vehicle passing an open gate does not report `closing`. The
+  direction is assumed to be away from that endpoint.
+- If the gate stands still for 5 seconds without a confirmed endpoint, or
+  motion outlasts the travel timeout, the cover returns to its last completed
+  endpoint, as before.
+- Remove the once-a-second `heartbeat` attribute added in 1.2.8. Attributes
+  are published only when one changes. The HomeKit bridge pushes to HomeKit
+  only when a value changes, so the heartbeat did not make background updates
+  arrive; it did cost a Home Assistant state change every second.
+- Command handling is unchanged: one pulse per command, and a command the
+  camera contradicts for 5 seconds is still dropped.
+
 ## 1.2.9
 
 - Drop a command the camera contradicts. If the cover shows `opening` but the

@@ -14,11 +14,12 @@ from app.camera import Camera
 from app.config import Settings
 from app.cover_state import (
     Availability,
+    ObservedTravel,
     get_effective_cover_state,
     get_fault,
     get_vision_state,
 )
-from app.gate_controller import GateController, OperationInProgressError
+from app.gate_controller import MISMATCH_SECONDS, GateController, OperationInProgressError
 from app.homeassistant import HomeAssistantClient
 from app.journal import GateJournal
 from app.models import GatePosition, GateTarget, Observation, Operation, OperationResult
@@ -49,6 +50,10 @@ class Runtime:
         self.confirmation_current = False
         self._last_cover_endpoint = GatePosition.UNKNOWN
         self._endpoint_operation: Operation | None = None
+        self.observed_travel = ObservedTravel(
+            settle_seconds=MISMATCH_SECONDS,
+            timeout_seconds=settings.gate_travel_timeout_seconds,
+        )
         self.availability = Availability(settings.camera_unavailable_after_seconds)
         self.latest_frame: np.ndarray | None = None
         self.latest_region: np.ndarray | None = None
@@ -107,21 +112,50 @@ class Runtime:
                 # confirmation catches up.
                 self._endpoint_operation = operation
                 self._last_cover_endpoint = operation.endpoint
-        if self.confirmation_current and not self.latest_observation.is_moving:
-            if self.confirmed_state in (GatePosition.OPEN, GatePosition.CLOSED):
-                self._last_cover_endpoint = self.confirmed_state
+                # The controller has said where the gate is, so the travel is over.
+                self.observed_travel.reset()
+        if self._at_confirmed_endpoint():
+            self._last_cover_endpoint = self.confirmed_state
         integration_target = (
             controller.requested_target
             if controller is not None and controller.operation.source == "home_assistant"
             else None
         )
+        if integration_target is not None:
+            # The command reports this travel, and its result ends it.
+            self.observed_travel.reset()
         return get_effective_cover_state(
             active_target=integration_target,
             confirmed=self.confirmed_state,
             confirmation_current=self.confirmation_current,
             last_endpoint=self._last_cover_endpoint,
             is_moving=self.latest_observation.is_moving,
+            observed_target=self.observed_travel.target,
         ).value
+
+    def _at_confirmed_endpoint(self) -> bool:
+        return (
+            self.confirmation_current
+            and not self.latest_observation.is_moving
+            and self.confirmed_state in (GatePosition.OPEN, GatePosition.CLOSED)
+        )
+
+    def track_travel(self) -> None:
+        """Once per camera frame: follow travel no cover command explains."""
+        controller = self.controller
+        if controller is not None and controller.requested_target is not None and (
+            controller.operation.source == "home_assistant"
+        ):
+            self.observed_travel.reset()
+            return
+        at_endpoint = self._at_confirmed_endpoint()
+        if at_endpoint:
+            self._last_cover_endpoint = self.confirmed_state
+        self.observed_travel.update(
+            self.latest_observation,
+            last_endpoint=self._last_cover_endpoint,
+            at_endpoint=at_endpoint,
+        )
 
     def update_availability(self) -> bool:
         """Availability is tracked apart from gate position and only here."""
@@ -227,6 +261,7 @@ class Runtime:
                 self.confirmed_state = snapshot.confirmed
                 self.confirmation_current = snapshot.confirmation_current
                 self.recent_observations = snapshot.observations
+                self.track_travel()
                 frame_completed_at = loop.time()
                 last_sample_at = cycle_started
                 self._completed_frame_times.append(frame_completed_at)

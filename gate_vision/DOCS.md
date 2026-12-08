@@ -65,10 +65,13 @@ stopped part way ends it as `STOPPED_PART_WAY` and the cover returns to its
 last completed endpoint. A press from a part-way gate can run either way, so
 the cover ends on whichever endpoint the camera then sees.
 
-Only commands received through the Home Assistant cover integration report
-opening or closing to HomeKit. Physical-button and Ingress travel retain the last
-completed endpoint until a new endpoint is confirmed. HomeKit and Home Assistant
-commands share the MQTT cover path and cannot be distinguished by this app.
+Travel started by a remote, the physical button or the web UI is reported from
+the camera: the cover shows opening or closing once the gate is seen leaving
+its last completed endpoint, then the endpoint it is confirmed at. The
+direction is assumed to be away from that endpoint. If the gate stands still
+for 5 seconds without reaching a confirmed endpoint, the cover returns to its
+last completed one. HomeKit and Home Assistant commands share the MQTT cover
+path and cannot be distinguished by this app.
 The default endpoint travel tolerance is 0.10.
 
 A single failed camera frame does not withdraw availability. The default camera

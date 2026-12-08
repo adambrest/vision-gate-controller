@@ -322,6 +322,7 @@ def sync(runtime: Runtime, harness: Harness) -> dict:
     runtime.confirmed_state = harness.confirmed
     runtime.confirmation_current = harness.confirmation_current
     runtime.update_availability()
+    runtime.track_travel()
     return runtime.status_payload()
 
 
@@ -411,38 +412,97 @@ def test_a_manual_pulse_is_not_a_fault() -> None:
     )
 
 
+async def feed(runtime: Runtime, harness: Harness, position, count=1, *, moving=False) -> str:
+    """Frames one at a time, as the camera loop delivers them."""
+    state = ""
+    for _ in range(count):
+        await harness.see(position, moving=moving)
+        state = sync(runtime, harness)["cover_state"]
+    return state
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("endpoint,opposite", [
-    (GatePosition.CLOSED, GatePosition.OPEN),
-    (GatePosition.OPEN, GatePosition.CLOSED),
+@pytest.mark.parametrize("endpoint,opposite,travelling", [
+    (GatePosition.CLOSED, GatePosition.OPEN, "opening"),
+    (GatePosition.OPEN, GatePosition.CLOSED, "closing"),
 ])
-async def test_manual_travel_updates_cover_only_at_completed_endpoint(endpoint, opposite):
+async def test_manual_travel_reports_motion_then_the_endpoint(endpoint, opposite, travelling):
     harness = Harness()
     runtime = build_runtime(harness, Clock())
-    await harness.see(endpoint, 3)
-    assert sync(runtime, harness)["cover_state"] == endpoint.value.lower()
-    await harness.see(GatePosition.PARTIALLY_OPEN, 4, moving=True)
-    assert sync(runtime, harness)["cover_state"] == endpoint.value.lower()
-    await harness.see(GatePosition.PARTIALLY_OPEN, 20)
-    assert sync(runtime, harness)["cover_state"] == endpoint.value.lower()
-    await harness.see(GatePosition.UNKNOWN, 4)
-    assert sync(runtime, harness)["cover_state"] == endpoint.value.lower()
-    await harness.see(opposite, 3)
-    assert sync(runtime, harness)["cover_state"] == opposite.value.lower()
+    assert await feed(runtime, harness, endpoint, 3) == endpoint.value.lower()
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 4, moving=True) == travelling
+    # A still frame or two between moving ones does not end the travel.
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 2) == travelling
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 2, moving=True) == travelling
+    assert await feed(runtime, harness, opposite, 2) == travelling
+    assert await feed(runtime, harness, opposite, 1) == opposite.value.lower()
 
 
 @pytest.mark.asyncio
-async def test_web_command_does_not_report_opening_to_homekit():
+async def test_manual_travel_that_stops_part_way_falls_back_after_five_seconds():
     harness = Harness()
     runtime = build_runtime(harness, Clock())
-    await harness.see(GatePosition.CLOSED, 3)
-    assert sync(runtime, harness)["cover_state"] == "closed"
+    await feed(runtime, harness, GatePosition.CLOSED, 3)
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 3, moving=True) == "opening"
+    # Harness frames are one second apart: still since the first of these.
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 5) == "opening"
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 1) == "closed"
+    payload = sync(runtime, harness)
+    assert payload["fault_reason"] == "gate_stopped_mid_travel"
+    # Standing still part way does not start it again.
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 10) == "closed"
+
+
+@pytest.mark.asyncio
+async def test_motion_in_front_of_a_resting_gate_is_not_travel():
+    """A vehicle passing an open gate: frames move but still read OPEN."""
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    await feed(runtime, harness, GatePosition.OPEN, 3)
+    assert await feed(runtime, harness, GatePosition.OPEN, 6, moving=True) == "open"
+    assert await feed(runtime, harness, GatePosition.OPEN, 3) == "open"
+
+
+@pytest.mark.asyncio
+async def test_motion_that_never_settles_stops_reporting_travel_at_the_timeout():
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    await feed(runtime, harness, GatePosition.CLOSED, 3)
+    assert await feed(runtime, harness, GatePosition.UNKNOWN, 35, moving=True) == "opening"
+    assert await feed(runtime, harness, GatePosition.UNKNOWN, 1, moving=True) == "closed"
+    assert await feed(runtime, harness, GatePosition.UNKNOWN, 20, moving=True) == "closed"
+
+
+@pytest.mark.asyncio
+async def test_travel_before_any_endpoint_is_known_reports_unknown():
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 4, moving=True) == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_web_command_reports_the_travel_the_camera_sees():
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    await feed(runtime, harness, GatePosition.CLOSED, 3)
     task = asyncio.create_task(harness.controller.request_state(GateTarget.OPEN, source="web_ui"))
     while not harness.controller.active:
         await asyncio.sleep(0)
+    # Accepting a web command reports nothing; the gate moving does.
     assert sync(runtime, harness)["cover_state"] == "closed"
-    await harness.see(GatePosition.PARTIALLY_OPEN, 4, moving=True)
-    assert sync(runtime, harness)["cover_state"] == "closed"
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 4, moving=True) == "opening"
+    await harness.abandon(task)
+
+
+@pytest.mark.asyncio
+async def test_a_finished_cover_command_ends_the_travel_it_reported():
+    """After OTHER_ENDPOINT the cover shows the camera's endpoint, not travel."""
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    await feed(runtime, harness, GatePosition.CLOSED, 3)
+    task = await harness.request(GateTarget.OPEN)
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 3, moving=True) == "opening"
+    assert runtime.observed_travel.target is None
     await harness.abandon(task)
 
 

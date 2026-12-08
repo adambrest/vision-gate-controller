@@ -27,31 +27,37 @@ icon-selection logic, so icons are changed entirely in Home Assistant.
 | --- | --- |
 | `open` | Last completed endpoint confirmed by the camera is OPEN. |
 | `closed` | Last completed endpoint confirmed by the camera is CLOSED. |
-| `opening` | An OPEN command received through the Home Assistant cover is pulsing or waiting for the gate. |
-| `closing` | A CLOSE command received through the Home Assistant cover is pulsing or waiting for the gate. |
+| `opening` | An OPEN command received through the Home Assistant cover is pulsing or waiting for the gate, or the camera sees the gate leave CLOSED. |
+| `closing` | A CLOSE command received through the Home Assistant cover is pulsing or waiting for the gate, or the camera sees the gate leave OPEN. |
 | `unknown` | No completed endpoint has been confirmed since startup. |
 | `unavailable` | Home Assistant's own state when availability is withdrawn. |
 
 `get_effective_cover_state()` in `app/cover_state.py` resolves the cover state.
-Only Home Assistant cover commands report `opening` or `closing`, from the
-moment their relay pulse is sent. A command that ends without a pulse (already
-at target, camera state unknown, gate moving) never reports them, so the cover
+A Home Assistant cover command reports `opening` or `closing` from the moment
+its relay pulse is sent. A command that ends without a pulse (already at
+target, camera state unknown, gate moving) never reports them, so the cover
 does not flash `opening` -> `open`. HomeKit commands arrive through this same cover integration;
 the MQTT command does not identify whether HomeKit or Home Assistant originated it.
-Physical buttons and Ingress controls keep the last completed endpoint visible
-until rolling camera confirmation establishes the next endpoint. Motion, partial
-positions, and uncertain frames remain available in diagnostics.
+
+Travel no cover command explains (a remote, the physical button, the web UI)
+is reported from the camera by `ObservedTravel` in `app/cover_state.py`. It
+starts on a moving frame that no longer reads as the last completed endpoint,
+so a vehicle passing an open gate does not start it, and the direction is away
+from that endpoint. The cover then shows `opening` or `closing` until rolling
+camera confirmation establishes an endpoint. If the gate instead stands still
+for 5 seconds without one, or motion lasts past the travel timeout, the cover
+returns to its last completed endpoint. Home Assistant and HomeKit therefore
+see two state changes for such a move: one when it starts and one when it ends.
 
 Custom states such as `partial`, `moving`, `fault`, `stopped`, or `error` are
 never emitted. They exist internally and are exposed as attributes only:
 `vision_state`, `confirmed_state`, `is_moving`, `controller_state`,
 `controller_status`, `target_state`, `fault`, `fault_reason`, `last_result`
 and a few more (`ATTRIBUTE_KEYS` in `app/mqtt_cover.py`). Attributes are
-published when one of them changes, and otherwise once a second with a fresh
-`heartbeat` timestamp. Each publish is a Home Assistant state change, which
-makes the HomeKit bridge set its door state again from the cover. Per-frame
-values such as confidence, scores and recent frames stay on the web UI. A
-gate stopped mid-travel therefore holds its last completed cover state with
+published only when one of them changes; each publish is a Home Assistant
+state change. Per-frame values such as confidence, scores and recent frames
+stay on the web UI. A gate stopped mid-travel holds its last completed cover
+state with
 `vision_state: PARTIAL`, `fault: true`, and
 `fault_reason: gate_stopped_mid_travel`.
 
@@ -66,7 +72,7 @@ a missing reference set, withdraws availability immediately. Availability
 returns as soon as camera frames resume.
 
 Home Assistant is pushed a fresh entity update whenever opening or closing
-begins from an integration command, OPEN or CLOSED is confirmed, an operation
+begins, from an integration command or as seen by the camera, OPEN or CLOSED is confirmed, an operation
 fails or aborts, availability changes, or a diagnostic fault changes. No manual
 refresh or unrelated polling delay is involved.
 

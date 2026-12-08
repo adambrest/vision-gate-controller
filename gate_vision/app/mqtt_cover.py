@@ -4,9 +4,7 @@ import asyncio
 import json
 import logging
 import os
-import time
 from collections.abc import Callable
-from datetime import UTC, datetime
 from typing import Any
 
 from app.gate_controller import GateController, OperationInProgressError
@@ -22,12 +20,6 @@ AVAILABILITY_TOPIC = "gate_vision/status"
 
 # Home Assistant's MQTT cover reads this payload as "state is unknown".
 PAYLOAD_UNKNOWN = "None"
-# How often the attributes are republished with a fresh `heartbeat` value when
-# nothing else has changed. Each one is a Home Assistant state change, which
-# makes the HomeKit bridge set its target and current door state again from
-# the cover. Without it a HomeKit tile left on Opening.../Closing... by a tap
-# stays there until the gate next changes state.
-HEARTBEAT_SECONDS = 1.0
 ATTRIBUTE_KEYS = (
     "vision_state",
     "confirmed_state",
@@ -51,18 +43,8 @@ class MqttCover:
     how Home Assistant presents the entity.
     """
 
-    def __init__(
-        self,
-        status_provider: Callable[[], dict[str, Any]],
-        *,
-        heartbeat_seconds: float = HEARTBEAT_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
+    def __init__(self, status_provider: Callable[[], dict[str, Any]]) -> None:
         self.status_provider = status_provider
-        self.heartbeat_seconds = heartbeat_seconds
-        self._clock = clock
-        self._heartbeat: str | None = None
-        self._heartbeat_at: float | None = None
         self.controller: GateController | None = None
         self._client: Any = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -190,18 +172,9 @@ class MqttCover:
             )
             self._client.publish(STATE_TOPIC, state, qos=1, retain=True)
             self._published_state = state
-        now = self._clock()
-        if (
-            self._heartbeat_at is None
-            or self._published_attributes is None
-            or now - self._heartbeat_at >= self.heartbeat_seconds
-        ):
-            self._heartbeat_at = now
-            self._heartbeat = datetime.now(UTC).isoformat(timespec="seconds")
-        attributes = json.dumps(
-            {**self.attributes(status), "heartbeat": self._heartbeat},
-            separators=(",", ":"),
-        )
+        # Each attributes message is a Home Assistant state change and a
+        # recorder write, so they too go out only when one of them changes.
+        attributes = json.dumps(self.attributes(status), separators=(",", ":"))
         if attributes != self._published_attributes:
             self._client.publish(ATTRIBUTES_TOPIC, attributes, qos=1, retain=True)
             self._published_attributes = attributes
@@ -221,9 +194,7 @@ class MqttCover:
     def attributes(status: dict[str, Any]) -> dict[str, Any]:
         """Diagnostics for Home Assistant that change only when something happens.
 
-        Per-frame values (scores, timestamps, recent frames) stay on the web
-        UI. `publish` adds a `heartbeat` to these so Home Assistant still sees
-        a state change every `HEARTBEAT_SECONDS`.
+        Per-frame values (scores, timestamps, recent frames) stay on the web UI.
         """
         return {key: status.get(key) for key in ATTRIBUTE_KEYS}
 
