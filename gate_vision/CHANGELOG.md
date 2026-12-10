@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.14
+
+Built on 1.2.10. The changes in 1.2.11 to 1.2.13 (the corridor `obstructed`
+attribute, and the earlier repeat-press and fault changes) are withdrawn.
+
+- Near-endpoint readings count as the endpoint. A still gate read as almost
+  open for 3 frames in a row is confirmed open; almost closed for 8 frames,
+  closed. A command also completes on them. On the labelled partial frames
+  this affects only the two mostly-closed and two near-open frames.
+- Commands: refused while the gate is moving and for 3 seconds after any
+  pulse. Accepted when the gate is stalled part-way or its state is unknown
+  (previously refused as `STATE_UNKNOWN`). A gate clearly at the target is
+  still left alone. Every press is judged on its own: a press no longer queues
+  behind or re-pulses a moving gate, and repeated presses get no special
+  treatment.
+- HomeKit errors: the `fault` flag is published as the cover attribute
+  `obstruction-detected`, which Home Assistant's HomeKit bridge shows as the
+  gate's obstruction error. No HomeKit setup is needed. HomeKit sees `open`,
+  `closed`, `opening`, `closing` and the error.
+- A partial reading raises `gate_stopped_mid_travel` only after holding, still,
+  for 10 seconds, so a passing frame does not flash an error in HomeKit.
+
 ## 1.2.10
 
 - Report `opening`/`closing` again for travel the camera sees without a cover

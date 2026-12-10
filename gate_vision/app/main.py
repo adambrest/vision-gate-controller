@@ -28,6 +28,8 @@ from app.vision import ReferenceClassifier, RollingVision, set_gate_polygon
 
 
 LOGGER = logging.getLogger(__name__)
+# A still partial reading must hold this long before it is reported as a fault.
+PARTIAL_FAULT_SECONDS = 10.0
 
 
 class Runtime:
@@ -54,6 +56,7 @@ class Runtime:
             settle_seconds=MISMATCH_SECONDS,
             timeout_seconds=settings.gate_travel_timeout_seconds,
         )
+        self._partial_since: datetime | None = None
         self.availability = Availability(settings.camera_unavailable_after_seconds)
         self.latest_frame: np.ndarray | None = None
         self.latest_region: np.ndarray | None = None
@@ -157,6 +160,21 @@ class Runtime:
             at_endpoint=at_endpoint,
         )
 
+    def track_partial(self) -> None:
+        """Once per camera frame: when the current still partial reading began."""
+        observation = self.latest_observation
+        if observation.position is GatePosition.PARTIALLY_OPEN and not observation.is_moving:
+            if self._partial_since is None:
+                self._partial_since = observation.timestamp
+        else:
+            self._partial_since = None
+
+    def partial_settled(self) -> bool:
+        if self._partial_since is None:
+            return False
+        held = (self.latest_observation.timestamp - self._partial_since).total_seconds()
+        return held >= PARTIAL_FAULT_SECONDS
+
     def update_availability(self) -> bool:
         """Availability is tracked apart from gate position and only here."""
         return self.availability.update(
@@ -181,6 +199,7 @@ class Runtime:
             controller_active=active,
             vision_state=vision_state,
             last_result=last_result if last_result is not OperationResult.IN_PROGRESS else None,
+            partial_settled=self.partial_settled(),
         )
         snapshot_observations: list[dict[str, object]] = []
         # The camera loop stores this compact copy for synchronous MQTT/web access.
@@ -262,6 +281,7 @@ class Runtime:
                 self.confirmation_current = snapshot.confirmation_current
                 self.recent_observations = snapshot.observations
                 self.track_travel()
+                self.track_partial()
                 frame_completed_at = loop.time()
                 last_sample_at = cycle_started
                 self._completed_frame_times.append(frame_completed_at)

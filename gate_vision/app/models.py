@@ -81,6 +81,8 @@ class Observation:
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
     travel: float | None = None
     clearance: float | None = None
+    # For a PARTIALLY_OPEN reading close to an endpoint: that endpoint.
+    near: GatePosition | None = None
 
     def payload(self) -> dict[str, object]:
         payload = asdict(self)

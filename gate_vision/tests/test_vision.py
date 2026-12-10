@@ -374,3 +374,65 @@ def test_default_endpoint_tolerance_accepts_slightly_more_travel(position, trave
     )
     assert result is position
     assert confidence >= 0.80
+
+
+def test_only_frames_close_to_an_endpoint_read_as_near_it() -> None:
+    classifier = real_classifier()
+    near = {
+        name: observe_reference(classifier, "partial", name).near
+        for name in labelled("partial")
+    }
+    assert {n for n, v in near.items() if v is GatePosition.CLOSED} == {
+        "Day-partial-mostly-closed",
+        "Night-partial-mostly-closed",
+    }
+    assert {n for n, v in near.items() if v is GatePosition.OPEN} == {
+        "Day-partial-mostly-open",
+        "Day-partial1",
+    }
+    for kind in ("open", "closed"):
+        for name in labelled(kind):
+            assert observe_reference(classifier, kind, name).near is None
+
+
+def near_frame(position: GatePosition, second: int, *, moving: bool = False) -> Observation:
+    return Observation(
+        GatePosition.PARTIALLY_OPEN,
+        0.9,
+        is_moving=moving,
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC).replace(second=second),
+        near=position,
+    )
+
+
+@pytest.mark.asyncio
+async def test_almost_open_for_three_still_frames_confirms_open() -> None:
+    vision = RollingVision()
+    for second in range(2):
+        snapshot = await vision.add(near_frame(GatePosition.OPEN, second))
+    assert not snapshot.confirmation_current
+    snapshot = await vision.add(near_frame(GatePosition.OPEN, 2))
+    assert snapshot.confirmed is GatePosition.OPEN
+    assert snapshot.confirmation_current
+
+
+@pytest.mark.asyncio
+async def test_almost_closed_needs_eight_still_frames() -> None:
+    vision = RollingVision()
+    for second in range(7):
+        snapshot = await vision.add(near_frame(GatePosition.CLOSED, second))
+    assert not snapshot.confirmation_current
+    snapshot = await vision.add(near_frame(GatePosition.CLOSED, 7))
+    assert snapshot.confirmed is GatePosition.CLOSED
+    assert snapshot.confirmation_current
+
+
+@pytest.mark.asyncio
+async def test_motion_restarts_the_almost_there_count() -> None:
+    vision = RollingVision()
+    await vision.add(near_frame(GatePosition.OPEN, 0))
+    await vision.add(near_frame(GatePosition.OPEN, 1))
+    await vision.add(near_frame(GatePosition.OPEN, 2, moving=True))
+    await vision.add(near_frame(GatePosition.OPEN, 3))
+    snapshot = await vision.add(near_frame(GatePosition.OPEN, 4))
+    assert not snapshot.confirmation_current

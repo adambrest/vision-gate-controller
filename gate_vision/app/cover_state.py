@@ -169,13 +169,18 @@ def get_fault(
     controller_active: bool,
     vision_state: VisionState,
     last_result: OperationResult | None,
+    partial_settled: bool = True,
 ) -> str | None:
-    """Diagnostic fault reason, or None. Never a Home Assistant cover state."""
+    """Diagnostic fault reason, or None. Never a Home Assistant cover state.
+
+    The fault also drives the HomeKit error, so a passing partial frame must
+    not raise it: `partial_settled` says the partial reading has held, still.
+    """
     if not available:
         return availability_reason or "unavailable"
     if controller_active:
         return None
-    if vision_state is VisionState.PARTIAL:
+    if vision_state is VisionState.PARTIAL and partial_settled:
         return "gate_stopped_mid_travel"
     if vision_state in (VisionState.OPEN, VisionState.CLOSED):
         # The gate reached a confident endpoint, so an older failure is spent.

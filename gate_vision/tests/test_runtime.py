@@ -283,3 +283,18 @@ async def test_a_steady_gate_publishes_nothing_further() -> None:
     assert len(messages(client, ATTRIBUTES_TOPIC)) == 1
     assert "heartbeat" not in json.loads(messages(client, ATTRIBUTES_TOPIC)[0])
     assert messages(client, STATE_TOPIC) == ["closed"]
+
+
+@pytest.mark.asyncio
+async def test_fault_reaches_homekit_as_its_obstruction_flag() -> None:
+    """Home Assistant's HomeKit bridge maps this attribute to ObstructionDetected."""
+    status = {"available": True, "cover_state": "closed", "fault": False}
+    mqtt = MqttCover(lambda: status)
+    client = Client()
+    mqtt._client = client
+    await mqtt.publish()
+    status["fault"] = True
+    status["fault_reason"] = "gate_stopped_mid_travel"
+    await mqtt.publish()
+    flags = [json.loads(m)["obstruction-detected"] for m in messages(client, ATTRIBUTES_TOPIC)]
+    assert flags == [False, True]

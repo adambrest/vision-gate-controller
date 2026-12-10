@@ -20,9 +20,10 @@ from app.vision import RollingVision, VisionSnapshot
 
 
 LOGGER = logging.getLogger(__name__)
-# How long a follow-on press waits for the earlier one to send its pulse. The
-# relay request itself times out after 10 seconds.
-FOLLOW_ON_WAIT_SECONDS = 15.0
+# After a pulse the gate counts as moving for this long even before the camera
+# sees it move, so a second press cannot pulse it again and reverse it.
+PULSE_GRACE_SECONDS = 3.0
+ENDPOINTS = (GatePosition.OPEN, GatePosition.CLOSED)
 
 
 class Relay(Protocol):
@@ -49,6 +50,18 @@ ARRIVED_CONFIDENCE = 0.70
 MISMATCH_SECONDS = 5.0
 
 
+def _at_endpoint(snapshot: VisionSnapshot) -> GatePosition | None:
+    """The endpoint the gate is clearly standing at, or None."""
+    latest = snapshot.latest
+    if latest.is_moving or snapshot.confirmed not in ENDPOINTS:
+        return None
+    if latest.position == snapshot.confirmed and latest.confidence >= 0.80:
+        return snapshot.confirmed
+    if snapshot.confirmation_current and latest.near is snapshot.confirmed:
+        return snapshot.confirmed
+    return None
+
+
 def _reached(snapshot: VisionSnapshot, target: GatePosition) -> bool:
     if snapshot.latest.is_moving:
         return False
@@ -58,6 +71,13 @@ def _reached(snapshot: VisionSnapshot, target: GatePosition) -> bool:
         and snapshot.latest.position == target
         and snapshot.latest.confidence >= 0.80
     ):
+        return True
+    if (
+        snapshot.confirmation_current
+        and snapshot.confirmed == target
+        and snapshot.latest.near is target
+    ):
+        # Almost at the target for long enough counts as there.
         return True
     recent = snapshot.observations[-ARRIVED_FRAMES:]
     return len(recent) == ARRIVED_FRAMES and all(
@@ -78,12 +98,16 @@ class GateController:
         *,
         travel_timeout_seconds: float = 35.0,
         mismatch_seconds: float = MISMATCH_SECONDS,
+        pulse_grace_seconds: float = PULSE_GRACE_SECONDS,
         on_change: ChangeCallback | None = None,
     ) -> None:
         self.relay = relay
         self.vision = vision
         self.travel_timeout_seconds = travel_timeout_seconds
         self.mismatch_seconds = mismatch_seconds
+        self.pulse_grace_seconds = pulse_grace_seconds
+        # Loop time of the last relay pulse, for PULSE_GRACE_SECONDS.
+        self._pulsed_at: float | None = None
         self.on_change = on_change
         self.operation = Operation()
         self.events: deque[dict[str, str]] = deque(maxlen=100)
@@ -136,7 +160,7 @@ class GateController:
         )
         self._event(
             f"COMMAND {target.value} from {describe_source(source, detail)}"
-            + (" (pressed again while travelling; pulsing again)" if took_over else "")
+            + (" (gate stalled mid-command; pulsing again)" if took_over else "")
         )
         task = asyncio.current_task()
         self._task = task
@@ -144,8 +168,8 @@ class GateController:
         try:
             await self._notify()
             if took_over:
-                # A repeat press is the user's explicit decision about a gate
-                # already in travel, so it skips the still-and-known checks.
+                # The earlier command's gate has stopped short; this press is
+                # the user's decision to pulse it again.
                 return await self._pulse_and_wait(target)
             return await self._run(target)
         except asyncio.CancelledError:
@@ -171,41 +195,42 @@ class GateController:
                 await self._notify()
 
     async def _acquire(self, target: GateTarget, source: str, detail: str | None) -> bool:
-        """Take the operation lock; True when it was handed over by a running press.
+        """Take the operation lock; True when it takes over a stalled command.
 
-        A Home Assistant/HomeKit press that lands while an earlier one is still
-        checking state or sending its pulse is not refused: it waits for that
-        pulse to go out, then takes over and pulses again. If the earlier
-        operation ends without pulsing, the press runs as a normal command.
+        Every press is judged on its own; repeated presses get no special
+        treatment. While the gate is moving, or a pulse has just gone out, a
+        press is refused: on a toggle relay another pulse stops or reverses the
+        gate. When the running Home Assistant/HomeKit command is waiting on a
+        gate that is not moving (stalled part-way or state unclear), a press
+        takes it over and pulses.
         """
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + FOLLOW_ON_WAIT_SECONDS
-        while self._lock.locked():
-            if await self._take_over(source):
-                return True
-            changed = self._changed
-            remaining = deadline - loop.time()
-            if not self._follow_on_can_wait(source) or remaining <= 0:
-                self._refuse(f"{target.value} command", source, detail)
-                raise OperationInProgressError("A gate operation is already in progress")
-            try:
-                await asyncio.wait_for(changed.wait(), remaining)
-            except TimeoutError:
-                pass
-        await self._lock.acquire()
-        return False
+        if not self._lock.locked():
+            await self._lock.acquire()
+            return False
+        if await self._gate_moving():
+            self._refuse(f"{target.value} command", source, detail, "the gate is moving")
+            raise OperationInProgressError("The gate is moving")
+        if await self._take_over(source):
+            return True
+        self._refuse(f"{target.value} command", source, detail)
+        raise OperationInProgressError("A gate operation is already in progress")
 
-    def _follow_on_can_wait(self, source: str) -> bool:
-        return source == "home_assistant" and self.operation.source == "home_assistant"
+    async def _gate_moving(self) -> bool:
+        if self._recently_pulsed():
+            return True
+        return (await self.vision.snapshot()).latest.is_moving
+
+    def _recently_pulsed(self) -> bool:
+        if self._pulsed_at is None:
+            return False
+        return asyncio.get_running_loop().time() - self._pulsed_at < self.pulse_grace_seconds
 
     async def _take_over(self, source: str) -> bool:
-        """Let a repeat Home Assistant/HomeKit press interrupt its own operation.
+        """Let a Home Assistant/HomeKit press take over a stalled command.
 
-        While the cover shows opening or closing, pressing it again must reach
-        the gate: the user can see it travelling and wants the relay pulsed
-        again. Only an operation that has already pulsed and is waiting for the
-        camera is interrupted; a press that lands earlier waits in `_acquire`
-        until it gets there. Web UI operations are never interrupted this way.
+        Only a command that has already pulsed and is waiting for the camera is
+        taken over; the caller has checked the gate is not moving. Web UI
+        operations are never taken over this way.
         """
         operation = self.operation
         old = self._task
@@ -263,6 +288,7 @@ class GateController:
                     "Gate is moving; no pulse sent",
                 )
             pulse = await self.relay.pulse_gate()
+            self._pulsed_at = asyncio.get_running_loop().time()
             self.operation.attempt = 1
             self.operation.last_relay_pulse = pulse.sent_at
             if pulse.success:
@@ -283,36 +309,24 @@ class GateController:
             await self._notify()
 
     async def _run(self, target: GateTarget) -> OperationResult:
+        """Refuse while the gate moves; otherwise pulse unless already there.
+
+        A gate that is stalled part-way or whose state is unclear is accepted:
+        the person can see the gate and is taken to be right.
+        """
         snapshot = await self.vision.snapshot()
-        if snapshot.latest.is_moving:
+        if snapshot.latest.is_moving or self._recently_pulsed():
             return await self._finish(
                 OperationResult.GATE_MOVING,
                 ControllerState.ABORTED,
                 "Gate is moving; no command sent",
             )
-        target_position = GatePosition(target.value)
-        clear_endpoint = (
-            snapshot.confirmed in (GatePosition.OPEN, GatePosition.CLOSED)
-            and snapshot.latest.position == snapshot.confirmed
-            and snapshot.latest.confidence >= 0.80
-        )
-        clear_partial = (
-            snapshot.latest.position == GatePosition.PARTIALLY_OPEN
-            and snapshot.latest.confidence >= 0.70
-        )
-        if snapshot.confirmed == target_position and clear_endpoint:
+        if _at_endpoint(snapshot) == GatePosition(target.value):
             return await self._finish(
                 OperationResult.ALREADY_AT_TARGET,
                 ControllerState.SUCCESS,
                 f"Gate is already {target.value}",
             )
-        if not clear_endpoint and not clear_partial:
-            return await self._finish(
-                OperationResult.STATE_UNKNOWN,
-                ControllerState.ABORTED,
-                "Camera state is unknown; no command sent",
-            )
-
         latest = await self.vision.snapshot()
         if latest.latest.is_moving:
             return await self._finish(
@@ -330,6 +344,7 @@ class GateController:
         self.operation.status = "Sending relay pulse"
         await self._notify()
         pulse = await self.relay.pulse_gate()
+        self._pulsed_at = asyncio.get_running_loop().time()
         self.operation.last_relay_pulse = pulse.sent_at
         if not pulse.success:
             return await self._finish(
@@ -395,6 +410,8 @@ class GateController:
                 latest.position in (other, GatePosition.PARTIALLY_OPEN)
                 and not latest.is_moving
                 and latest.confidence >= ARRIVED_CONFIDENCE
+                # Almost at the target is not a gate stopped short of it.
+                and latest.near is not target
             ):
                 if latest.position is not held:
                     held, held_since = latest.position, now
@@ -435,12 +452,12 @@ class GateController:
         await self._notify()
         return result
 
-    def _refuse(self, what: str, source: str, detail: str | None) -> None:
+    def _refuse(self, what: str, source: str, detail: str | None, reason: str | None = None) -> None:
         LOGGER.warning(
-            "REFUSED %s from %s: another operation is still running (%s)",
+            "REFUSED %s from %s: %s",
             what,
             describe_source(source, detail),
-            self.operation.status,
+            reason or f"another operation is still running ({self.operation.status})",
         )
 
     def _event(self, message: str, *, level: int = logging.INFO) -> None:

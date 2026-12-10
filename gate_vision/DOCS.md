@@ -14,7 +14,12 @@ provides `cover.main_gate` through the local broker and MQTT integration.
 The cover supports open and close. It reports `open`, `closed`, `opening`,
 `closing`, or `unknown`; Home Assistant shows `unavailable` when monitoring is
 unavailable. Richer vision, controller, and fault information appears as
-attributes. Home Assistant owns icons and HomeKit presentation.
+attributes. The fault also appears in HomeKit as the gate's obstruction (error)
+flag, through the `obstruction-detected` attribute. Home Assistant owns icons
+and HomeKit presentation.
+
+A still gate read as almost open for 3 frames is confirmed open; almost closed
+for 8 frames, closed.
 
 ## Camera observations
 
@@ -42,20 +47,21 @@ controller diagnostics. Dashboard open and close actions use the same controller
 as the cover entity.
 
 The manual relay control is a plain toggle with no target or result verification.
-It can operate when vision reports an unknown position, but remains blocked
-while motion or another operation is active.
+It works whatever the camera reports, but remains blocked while motion or
+another operation is active.
 
 ## Command verification
 
 Startup never pulses the relay. A restart discards any prior in-progress command
-and re-establishes state from camera observations. Verified commands require a
-known state, and commands are rejected while the gate is moving.
+and re-establishes state from camera observations. Commands are refused while the
+gate is moving and for 3 seconds after any pulse. A gate stalled part-way or in
+an unknown state accepts commands; a gate already clearly at the target is
+left alone.
 
 Each explicit operation sends at most one pulse and verifies the result until
-its travel timeout. Pressing the cover again while it shows opening or closing
-is a new operation: it pulses immediately, even mid-travel, and replaces the
-earlier one. A press that lands while the earlier pulse is still being sent
-waits for it, then pulses again; every press sends one pulse. No retry or camera-triggered recovery is performed, including
+its travel timeout. Each press is judged on its own. A press while the gate
+moves is refused; a press on a command whose gate has stopped short takes it
+over and pulses again. No retry or camera-triggered recovery is performed, including
 when the gate stays partially open or at the wrong endpoint.
 
 A command the camera contradicts is dropped after 5 seconds without another

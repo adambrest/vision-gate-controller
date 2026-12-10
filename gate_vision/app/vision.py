@@ -61,6 +61,15 @@ TRAVEL_EDGE_GAP = 6
 # Columns just past the parked leaf. A gate that stops short of open leaves its
 # leaf standing here, so an open gate must show them as clear.
 CLEARANCE_COLUMNS = 32
+# A PARTIALLY_OPEN reading this similar to one endpoint, and this much more
+# similar to it than to the other, is "almost" at that endpoint. Measured on
+# the labelled partial frames: the two named mostly-closed score 0.91 and 0.95
+# against closed; half-open frames that lean closed score 0.89 to 0.90. The
+# near-open frames score 0.88 to 0.90 against open; mid-travel frames 0.77.
+NEAR_OPEN_SIMILARITY = 0.88
+NEAR_OPEN_MARGIN = 0.08
+NEAR_CLOSED_SIMILARITY = 0.91
+NEAR_CLOSED_MARGIN = 0.10
 
 
 def decode_frame(encoded: np.ndarray) -> np.ndarray | None:
@@ -391,6 +400,18 @@ class ReferenceClassifier:
         position, confidence = self._apply_travel(position, confidence, travel)
         clearance = self.travel.clearance(region)
         position, confidence = self._require_clearance(position, confidence, clearance)
+        near = None
+        if position is GatePosition.PARTIALLY_OPEN:
+            if (
+                open_similarity >= NEAR_OPEN_SIMILARITY
+                and open_similarity - closed_similarity >= NEAR_OPEN_MARGIN
+            ):
+                near = GatePosition.OPEN
+            elif (
+                closed_similarity >= NEAR_CLOSED_SIMILARITY
+                and closed_similarity - open_similarity >= NEAR_CLOSED_MARGIN
+            ):
+                near = GatePosition.CLOSED
 
         return Observation(
             position,
@@ -403,6 +424,7 @@ class ReferenceClassifier:
             timestamp,
             travel=travel,
             clearance=clearance,
+            near=near,
         ), region
 
     def _require_clearance(
@@ -555,12 +577,22 @@ class RollingVision:
         acquire_confidence: float = 0.80,
         hold_confidence: float = 0.70,
         hold_required: int = 2,
+        near_open_frames: int = 3,
+        near_closed_frames: int = 8,
     ) -> None:
         self.window = window
         self.required = required
         self.acquire_confidence = acquire_confidence
         self.hold_confidence = hold_confidence
         self.hold_required = min(hold_required, required)
+        # A still gate read as almost open for `near_open_frames` frames in a
+        # row is confirmed open; almost closed for `near_closed_frames`, closed.
+        self._near_required = {
+            GatePosition.OPEN: near_open_frames,
+            GatePosition.CLOSED: near_closed_frames,
+        }
+        self._near: GatePosition | None = None
+        self._near_count = 0
         self._observations: deque[Observation] = deque(maxlen=max(6, history))
         self._confirmed = GatePosition.UNKNOWN
         self._current = False
@@ -570,20 +602,28 @@ class RollingVision:
     async def add(self, observation: Observation) -> VisionSnapshot:
         async with self._condition:
             self._observations.append(observation)
+            self._track_near(observation)
             recent = tuple(self._observations)[-self.window :]
+            acquired = False
             for position in (GatePosition.OPEN, GatePosition.CLOSED):
                 if self._support(position, recent, self.acquire_confidence) >= self.required:
                     self._confirmed = position
+                    acquired = True
                     break
+            near_settled = self.near_settled
+            if not acquired and near_settled is not None:
+                self._confirmed = near_settled
             # A confirmation the rolling window no longer supports is stale, so
             # the gate state it implies must not be reported indefinitely. The
             # bar to keep one is lower than the bar to earn it.
             self._current = self._confirmed in (
                 GatePosition.OPEN,
                 GatePosition.CLOSED,
-            ) and not observation.is_moving and self._support(
-                self._confirmed, recent, self.hold_confidence
-            ) >= self.hold_required
+            ) and not observation.is_moving and (
+                self._support(self._confirmed, recent, self.hold_confidence)
+                >= self.hold_required
+                or near_settled is self._confirmed
+            )
             self._version += 1
             snapshot = self._snapshot()
             self._condition.notify_all()
@@ -600,6 +640,22 @@ class RollingVision:
                 timeout,
             )
             return self._snapshot()
+
+    @property
+    def near_settled(self) -> GatePosition | None:
+        """The endpoint a still gate has read as almost reached for long enough."""
+        if self._near is None or self._near_count < self._near_required[self._near]:
+            return None
+        return self._near
+
+    def _track_near(self, observation: Observation) -> None:
+        near = None if observation.is_moving else observation.near
+        if near is None:
+            self._near, self._near_count = None, 0
+        elif near is self._near:
+            self._near_count += 1
+        else:
+            self._near, self._near_count = near, 1
 
     @staticmethod
     def _support(

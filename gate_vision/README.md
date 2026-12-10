@@ -9,7 +9,7 @@ Vision Gate Controller is my personal Home Assistant app, tailored to my gate an
 - The Home Assistant Ingress control dashboard is always available.
 - Frames are processed in memory and are never accumulated on disk.
 
-Position and motion are independent. For example, the gate can be `PARTIALLY_OPEN` and `MOVING` simultaneously. No new command is sent while motion is detected; the one exception is pressing the cover again while it shows opening or closing (see Command verification).
+Position and motion are independent. For example, the gate can be `PARTIALLY_OPEN` and `MOVING` simultaneously. No new command is sent while motion is detected (see Command verification).
 
 ## Ownership
 
@@ -48,6 +48,13 @@ camera confirmation establishes an endpoint. If the gate instead stands still
 for 5 seconds without one, or motion lasts past the travel timeout, the cover
 returns to its last completed endpoint. Home Assistant and HomeKit therefore
 see two state changes for such a move: one when it starts and one when it ends.
+
+The `fault` flag is also published as the cover attribute
+`obstruction-detected`. Home Assistant's HomeKit bridge copies that attribute to
+the garage door's ObstructionDetected flag, so the Home app shows an error on
+the gate with no further setup. HomeKit therefore sees `open`, `closed`,
+`opening`, `closing` and an error. A partial reading raises the fault only after
+it has held, still, for 10 seconds.
 
 Custom states such as `partial`, `moving`, `fault`, `stopped`, or `error` are
 never emitted. They exist internally and are exposed as attributes only:
@@ -91,14 +98,22 @@ between its position and `unknown`, which reads as the entity misbehaving.
 Motion is the one exception and drops the confirmation immediately, since a
 moving gate really is changing position.
 
+A still gate read as almost at an endpoint also confirms it: almost open for 3
+frames in a row confirms open, almost closed for 8 frames confirms closed. A
+partial reading is "almost" an endpoint when it scores at least 0.88 against
+the open references and 0.08 more than against closed, or 0.91 against closed
+and 0.10 more than against open. Of the eleven labelled partial frames, the two
+named mostly-closed read almost closed, two near-open frames read almost open,
+and no mid-travel frame reads as either. Motion restarts the count. A gate left
+a crack short of an endpoint can therefore be reported at it.
+
 The cover retains the last completed endpoint while internal vision diagnostics
 continue to report uncertain or partial observations. It starts as `unknown`.
 
 ## Working the gate by hand
 
-Camera verification can leave the gate state unknown, and every verified command
-is refused in that case. The Ingress page therefore carries a plain relay pulse
-that works regardless of gate state. It is a bare toggle: it claims no target,
+The Ingress page carries a plain relay pulse that works regardless of gate
+state. It is a bare toggle: it claims no target,
 verifies no result, and is not treated as a fault. It still refuses to fire
 while the gate is moving, and while another operation is running.
 
@@ -114,17 +129,15 @@ three-frames-at-0.80 confirmation. A gate that stops mid-travel or remains at th
 endpoint is left alone. Camera observations never initiate gate commands; the
 relay is only ever pulsed by an OPEN/CLOSE command or the manual pulse button.
 
-Pressing `cover.main_gate` again (from HomeKit or Home Assistant) while it shows
-`opening` or `closing` sends another pulse straight away, in either direction,
-even though the gate is moving. The earlier command ends as `SUPERSEDED` and the
-new one is verified in its place; the cover moves straight to the new target's
-`opening`/`closing` without falling back to an endpoint. A press that arrives
-before the first command has pulsed (while it checks the camera or the relay
-request is in flight) is queued, not refused: it waits up to 15 seconds for
-that pulse, then pulses again. If the first command ends without pulsing, the
-queued press runs as an ordinary command. Web UI commands neither interrupt nor
-can be interrupted this way. On a toggle relay a mid-travel pulse usually stops or
-reverses the gate, depending on the gate controller.
+A command is refused while the gate is moving, and for 3 seconds after any
+pulse, before the camera can see it move: on a toggle relay another pulse stops
+or reverses the gate. Otherwise it is accepted, including when the gate has
+stalled part-way or its state is unknown; only a gate clearly at the target
+already is left alone. Every press is judged on its own: repeated presses get
+no special treatment. A press while a Home Assistant/HomeKit command waits on a
+gate that has stopped short takes that command over and pulses again; the
+earlier command ends as `SUPERSEDED`. Web UI commands neither take over nor are
+taken over.
 
 The default endpoint travel tolerance is 0.10 (previously 0.08). Existing options
 using 0.08 migrate to 0.10; other custom values are preserved.

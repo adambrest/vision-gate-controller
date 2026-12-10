@@ -34,6 +34,10 @@ ATTRIBUTE_KEYS = (
     "last_result",
     "last_relay_pulse",
 )
+# Home Assistant's HomeKit bridge copies a cover attribute of this name to the
+# garage door's ObstructionDetected flag, which the Home app shows as an error
+# on the gate. It carries the `fault` flag; nothing else in HomeKit can.
+HOMEKIT_ERROR_ATTRIBUTE = "obstruction-detected"
 
 
 class MqttCover:
@@ -196,7 +200,9 @@ class MqttCover:
 
         Per-frame values (scores, timestamps, recent frames) stay on the web UI.
         """
-        return {key: status.get(key) for key in ATTRIBUTE_KEYS}
+        attributes = {key: status.get(key) for key in ATTRIBUTE_KEYS}
+        attributes[HOMEKIT_ERROR_ATTRIBUTE] = status.get("fault") is True
+        return attributes
 
     @staticmethod
     def state_payload(status: dict[str, Any]) -> str:
