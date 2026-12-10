@@ -23,11 +23,6 @@ LOGGER = logging.getLogger(__name__)
 # How long a follow-on press waits for the earlier one to send its pulse. The
 # relay request itself times out after 10 seconds.
 FOLLOW_ON_WAIT_SECONDS = 15.0
-# A Home Assistant or HomeKit press that is the third within this window is a
-# repeated press that the gate has not answered. The human is taken to mean it:
-# it is sent even while the gate is moving or its state is unclear.
-BURST_PRESSES = 3
-BURST_WINDOW_SECONDS = 10.0
 
 
 class Relay(Protocol):
@@ -100,8 +95,6 @@ class GateController:
         # Set and replaced on every operation change, so a waiting follow-on
         # press wakes when the running operation moves on.
         self._changed = asyncio.Event()
-        # Loop times of recent Home Assistant/HomeKit presses, for burst detection.
-        self._presses: deque[float] = deque()
 
     @property
     def active(self) -> bool:
@@ -125,8 +118,7 @@ class GateController:
         source: str = "home_assistant",
         detail: str | None = None,
     ) -> OperationResult:
-        burst = self._is_burst(source)
-        took_over = await self._acquire(target, source, detail, burst)
+        took_over = await self._acquire(target, source, detail)
         # The cover turns opening/closing once the pulse is being sent, not on
         # acceptance: a press that ends without a pulse would otherwise flash
         # opening -> open within milliseconds. A take-over goes straight to
@@ -145,7 +137,6 @@ class GateController:
         self._event(
             f"COMMAND {target.value} from {describe_source(source, detail)}"
             + (" (pressed again while travelling; pulsing again)" if took_over else "")
-            + (" (repeated press; sent without waiting for the gate)" if burst and not took_over else "")
         )
         task = asyncio.current_task()
         self._task = task
@@ -156,7 +147,7 @@ class GateController:
                 # A repeat press is the user's explicit decision about a gate
                 # already in travel, so it skips the still-and-known checks.
                 return await self._pulse_and_wait(target)
-            return await self._run(target, burst=burst)
+            return await self._run(target)
         except asyncio.CancelledError:
             if not self._handoff or task is None:
                 raise
@@ -179,36 +170,18 @@ class GateController:
                 self._lock.release()
                 await self._notify()
 
-    def _is_burst(self, source: str) -> bool:
-        """True when this press is the third Home Assistant/HomeKit press in 10 s."""
-        if source != "home_assistant":
-            return False
-        now = asyncio.get_running_loop().time()
-        self._presses.append(now)
-        while self._presses and now - self._presses[0] > BURST_WINDOW_SECONDS:
-            self._presses.popleft()
-        return len(self._presses) >= BURST_PRESSES
-
-    async def _acquire(
-        self,
-        target: GateTarget,
-        source: str,
-        detail: str | None,
-        burst: bool = False,
-    ) -> bool:
+    async def _acquire(self, target: GateTarget, source: str, detail: str | None) -> bool:
         """Take the operation lock; True when it was handed over by a running press.
 
-        A Home Assistant/HomeKit press that lands while an earlier operation is
-        running waits for it to finish, then is checked against the gate as it
-        is then. It does not pulse the gate while it moves, which would reverse
-        it. A repeated press (`burst`) takes over an operation still waiting for
-        its pulse to take effect, unless that operation is already travelling to
-        the same target.
+        A Home Assistant/HomeKit press that lands while an earlier one is still
+        checking state or sending its pulse is not refused: it waits for that
+        pulse to go out, then takes over and pulses again. If the earlier
+        operation ends without pulsing, the press runs as a normal command.
         """
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.travel_timeout_seconds + FOLLOW_ON_WAIT_SECONDS
+        deadline = loop.time() + FOLLOW_ON_WAIT_SECONDS
         while self._lock.locked():
-            if burst and self.operation.target is not target and await self._take_over(source):
+            if await self._take_over(source):
                 return True
             changed = self._changed
             remaining = deadline - loop.time()
@@ -309,26 +282,19 @@ class GateController:
             self._lock.release()
             await self._notify()
 
-    async def _run(self, target: GateTarget, *, burst: bool = False) -> OperationResult:
+    async def _run(self, target: GateTarget) -> OperationResult:
         snapshot = await self.vision.snapshot()
-        if snapshot.latest.is_moving and not burst:
-            # Wait for the gate to stop, then judge it as it is then.
-            self.operation.status = "Waiting for the gate to stop"
-            await self._notify()
-            settled = await self._wait_for_still()
-            if settled is None:
-                return await self._finish(
-                    OperationResult.GATE_MOVING,
-                    ControllerState.ABORTED,
-                    "Gate did not stop moving; no command sent",
-                )
-            snapshot = settled
+        if snapshot.latest.is_moving:
+            return await self._finish(
+                OperationResult.GATE_MOVING,
+                ControllerState.ABORTED,
+                "Gate is moving; no command sent",
+            )
         target_position = GatePosition(target.value)
         clear_endpoint = (
             snapshot.confirmed in (GatePosition.OPEN, GatePosition.CLOSED)
             and snapshot.latest.position == snapshot.confirmed
             and snapshot.latest.confidence >= 0.80
-            and not snapshot.latest.is_moving
         )
         clear_partial = (
             snapshot.latest.position == GatePosition.PARTIALLY_OPEN
@@ -340,36 +306,21 @@ class GateController:
                 ControllerState.SUCCESS,
                 f"Gate is already {target.value}",
             )
-        if not burst and not clear_endpoint and not clear_partial:
+        if not clear_endpoint and not clear_partial:
             return await self._finish(
                 OperationResult.STATE_UNKNOWN,
                 ControllerState.ABORTED,
                 "Camera state is unknown; no command sent",
             )
-        if not burst:
-            latest = await self.vision.snapshot()
-            if latest.latest.is_moving:
-                return await self._finish(
-                    OperationResult.GATE_MOVING,
-                    ControllerState.ABORTED,
-                    "Gate started moving before the command; no pulse sent",
-                )
-        return await self._pulse_and_wait(target)
 
-    async def _wait_for_still(self) -> VisionSnapshot | None:
-        """The snapshot once the gate has stopped moving, or None at the travel timeout."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.travel_timeout_seconds
-        snapshot = await self.vision.snapshot()
-        while snapshot.latest.is_moving:
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return None
-            try:
-                snapshot = await self.vision.wait_for_update(snapshot.version, remaining)
-            except TimeoutError:
-                return None
-        return snapshot
+        latest = await self.vision.snapshot()
+        if latest.latest.is_moving:
+            return await self._finish(
+                OperationResult.GATE_MOVING,
+                ControllerState.ABORTED,
+                "Gate started moving before the command; no pulse sent",
+            )
+        return await self._pulse_and_wait(target)
 
     async def _pulse_and_wait(self, target: GateTarget) -> OperationResult:
         """Send the operation's single pulse and verify the target, no retry."""

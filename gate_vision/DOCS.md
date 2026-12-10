@@ -52,11 +52,10 @@ and re-establishes state from camera observations. Verified commands require a
 known state, and commands are rejected while the gate is moving.
 
 Each explicit operation sends at most one pulse and verifies the result until
-its travel timeout. A Home Assistant or HomeKit press that lands while the gate is moving or
-another command is running waits for the gate to stop, then is judged afresh;
-it does not pulse a moving gate. The third such press within 10 seconds is
-sent regardless of state, except when the gate is already travelling to that
-same target. No retry or camera-triggered recovery is performed, including
+its travel timeout. Pressing the cover again while it shows opening or closing
+is a new operation: it pulses immediately, even mid-travel, and replaces the
+earlier one. A press that lands while the earlier pulse is still being sent
+waits for it, then pulses again; every press sends one pulse. No retry or camera-triggered recovery is performed, including
 when the gate stays partially open or at the wrong endpoint.
 
 A command the camera contradicts is dropped after 5 seconds without another
