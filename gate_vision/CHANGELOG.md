@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.13
+
+- A Home Assistant or HomeKit press during movement no longer pulses the gate
+  again. It waits for the gate to stop, then is judged as a fresh command. A
+  repeat press could reverse the gate on a toggle relay.
+- The third Home Assistant or HomeKit press within 10 seconds is sent without
+  waiting and without the camera-state check, even if the gate state is unknown.
+  It is not sent to a gate already travelling to that same target.
+- The 0.80 confidence bar for a command is unchanged.
+- Repeat presses from the web UI are unchanged.
+
 ## 1.2.12
 
 - `gate_stopped_mid_travel` is reported only after the partial reading has held

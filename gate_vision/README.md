@@ -9,7 +9,7 @@ Vision Gate Controller is my personal Home Assistant app, tailored to my gate an
 - The Home Assistant Ingress control dashboard is always available.
 - Frames are processed in memory and are never accumulated on disk.
 
-Position and motion are independent. For example, the gate can be `PARTIALLY_OPEN` and `MOVING` simultaneously. No new command is sent while motion is detected; the one exception is pressing the cover again while it shows opening or closing (see Command verification).
+Position and motion are independent. For example, the gate can be `PARTIALLY_OPEN` and `MOVING` simultaneously. No new command is sent while motion is detected. A Home Assistant or HomeKit press during motion waits for the gate to stop (see Command verification).
 
 ## Ownership
 
@@ -142,17 +142,17 @@ three-frames-at-0.80 confirmation. A gate that stops mid-travel or remains at th
 endpoint is left alone. Camera observations never initiate gate commands; the
 relay is only ever pulsed by an OPEN/CLOSE command or the manual pulse button.
 
-Pressing `cover.main_gate` again (from HomeKit or Home Assistant) while it shows
-`opening` or `closing` sends another pulse straight away, in either direction,
-even though the gate is moving. The earlier command ends as `SUPERSEDED` and the
-new one is verified in its place; the cover moves straight to the new target's
-`opening`/`closing` without falling back to an endpoint. A press that arrives
-before the first command has pulsed (while it checks the camera or the relay
-request is in flight) is queued, not refused: it waits up to 15 seconds for
-that pulse, then pulses again. If the first command ends without pulsing, the
-queued press runs as an ordinary command. Web UI commands neither interrupt nor
-can be interrupted this way. On a toggle relay a mid-travel pulse usually stops or
-reverses the gate, depending on the gate controller.
+A press on `cover.main_gate` (from HomeKit or Home Assistant) that arrives while
+the gate is moving or another command is running waits for it to finish. It
+does not pulse the gate while it moves, because on a toggle relay that reverses
+the gate. Once the gate has stopped, the press is judged afresh: already at its
+target means no pulse; otherwise it is an ordinary command.
+
+A repeated press is an exception. The third Home Assistant or HomeKit press
+within 10 seconds is sent without waiting and without the camera-state check,
+even if the gate state is unknown or the gate is moving. It is never sent to a
+gate already travelling to that same target, because that would reverse it.
+Web UI commands neither interrupt nor can be interrupted this way.
 
 The default endpoint travel tolerance is 0.10 (previously 0.08). Existing options
 using 0.08 migrate to 0.10; other custom values are preserved.
