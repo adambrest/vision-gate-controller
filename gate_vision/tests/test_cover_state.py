@@ -330,6 +330,7 @@ def sync(runtime: Runtime, harness: Harness) -> dict:
     runtime.update_availability()
     runtime.track_travel()
     runtime.track_obstruction()
+    runtime.track_partial()
     return runtime.status_payload()
 
 
@@ -454,6 +455,9 @@ async def test_manual_travel_that_stops_part_way_falls_back_after_five_seconds()
     # Harness frames are one second apart: still since the first of these.
     assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 5) == "opening"
     assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 1) == "closed"
+    # Partial for under 10 seconds is not yet a fault.
+    assert sync(runtime, harness)["fault_reason"] is None
+    assert await feed(runtime, harness, GatePosition.PARTIALLY_OPEN, 6) == "closed"
     payload = sync(runtime, harness)
     assert payload["fault_reason"] == "gate_stopped_mid_travel"
     # Standing still part way does not start it again.

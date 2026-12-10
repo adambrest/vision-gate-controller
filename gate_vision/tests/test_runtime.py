@@ -283,3 +283,30 @@ async def test_a_steady_gate_publishes_nothing_further() -> None:
     assert len(messages(client, ATTRIBUTES_TOPIC)) == 1
     assert "heartbeat" not in json.loads(messages(client, ATTRIBUTES_TOPIC)[0])
     assert messages(client, STATE_TOPIC) == ["closed"]
+
+
+def test_a_single_partial_frame_is_not_reported_as_a_stopped_gate() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.cover_state import get_fault
+    from app.main import PARTIAL_FAULT_SECONDS, Runtime
+    from app.models import GatePosition, Observation
+
+    class _Stub:
+        pass
+
+    runtime = Runtime.__new__(Runtime)
+    runtime._partial_since = None
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    runtime.latest_observation = Observation(GatePosition.PARTIALLY_OPEN, 0.9, is_moving=False, timestamp=start)
+    runtime.track_partial()
+    assert not runtime.partial_settled()
+    runtime.latest_observation = Observation(
+        GatePosition.PARTIALLY_OPEN, 0.9, is_moving=False,
+        timestamp=start + timedelta(seconds=PARTIAL_FAULT_SECONDS),
+    )
+    runtime.track_partial()
+    assert runtime.partial_settled()
+    runtime.latest_observation = Observation(GatePosition.CLOSED, 0.9, timestamp=start + timedelta(seconds=11))
+    runtime.track_partial()
+    assert not runtime.partial_settled()
