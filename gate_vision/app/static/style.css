@@ -120,6 +120,19 @@ h2 {
   font-size: 1rem;
 }
 
+.detections small {
+  display: block;
+  margin-top: 6px;
+  color: #6f8279;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.detections article.detected {
+  border-color: #b5842d;
+  background: #2a2213;
+}
+
 .controls {
   display: grid;
   grid-template-columns: 1fr 1fr;

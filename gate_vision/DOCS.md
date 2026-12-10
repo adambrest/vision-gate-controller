@@ -90,6 +90,10 @@ README for an overnight auto-close). `obstruction_threshold` (default 0.20)
 sets how much of the corridor must be covered; 0 disables it. Unfamiliar light
 can read as an obstruction and refuse a close.
 
+The web UI also shows the UniFi Protect person, vehicle and animal sensors
+for the gate zone (`person_entity`, `vehicle_entity`, `animal_entity`). They
+are display only and do not yet affect `obstructed` or commands.
+
 A single failed camera frame does not withdraw availability. The default camera
 offline threshold is fifteen seconds; missing references prevent monitoring
 immediately. Camera vision is not an obstruction sensor, and the gate’s physical

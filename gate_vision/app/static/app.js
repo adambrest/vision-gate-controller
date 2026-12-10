@@ -10,6 +10,7 @@ const elements = {
   travel: document.querySelector("#travel"),
   obstruction: document.querySelector("#obstruction"),
   fault: document.querySelector("#fault"),
+  detections: document.querySelector("#detections"),
   message: document.querySelector("#message"),
   buttons: [...document.querySelectorAll("button[data-target]")],
   pulse: document.querySelector("#pulse-button"),
@@ -29,7 +30,51 @@ function setPulseDisabled(disabled) {
   elements.pulse.disabled = disabled;
 }
 
+function elapsed(since) {
+  if (!since) return "";
+  const seconds = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 1000));
+  if (seconds < 90) return `${seconds} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${Math.round(seconds / 3600)} h`;
+}
+
+const DETECTION_TEXT = {
+  on: "Detected",
+  off: "Clear",
+  unavailable: "Unavailable",
+  unknown: "Unknown",
+  not_found: "Entity not found",
+  error: "Read failed",
+};
+
+function renderDetections(detections) {
+  const items = detections || [];
+  if (!items.length) {
+    elements.detections.textContent = "No Protect sensors configured";
+    return;
+  }
+  // Rebuilt each refresh; three small cards.
+  elements.detections.replaceChildren(
+    ...items.map((item) => {
+      const card = document.createElement("article");
+      card.classList.toggle("detected", Boolean(item.detected));
+      const label = document.createElement("span");
+      label.textContent = item.kind;
+      label.title = item.entity;
+      const value = document.createElement("strong");
+      const text = item.state === null ? "Waiting" : DETECTION_TEXT[item.state] || item.state;
+      const age = item.state === "on" || item.state === "off" ? elapsed(item.since) : "";
+      value.textContent = age ? `${text} · ${age}` : text;
+      const entity = document.createElement("small");
+      entity.textContent = item.entity;
+      card.append(label, value, entity);
+      return card;
+    }),
+  );
+}
+
 function render(status) {
+  renderDetections(status.detections);
   const available = Boolean(status.available);
   const busy = Boolean(status.is_moving || status.controller_active);
   elements.availability.textContent = available ? "Available" : "Unavailable";

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.16
+
+- The web UI shows the UniFi Protect person, vehicle and animal sensors for
+  the gate zone ("Gate zone (UniFi Protect)"): detected or clear, and for how
+  long, or "Entity not found" if a name is wrong. They are read from Home
+  Assistant once a second.
+- Display only, to check their accuracy first. They do not yet affect
+  `obstructed`, HomeKit or any command.
+- New options `person_entity`, `vehicle_entity`, `animal_entity`, defaulting
+  to `binary_sensor.garage_person_detected`, `..._vehicle_detected` and
+  `..._animal_detected`.
+
 ## 1.2.15
 
 Brings back the corridor `obstructed` attribute from 1.2.11, on top of 1.2.14,

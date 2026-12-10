@@ -25,6 +25,7 @@ from app.homeassistant import HomeAssistantClient
 from app.journal import GateJournal
 from app.models import GatePosition, GateTarget, Observation, Operation, OperationResult
 from app.mqtt_cover import MqttCover
+from app.protect import ProtectDetections
 from app.vision import ReferenceClassifier, RollingVision, set_gate_polygon
 
 
@@ -59,6 +60,11 @@ class Runtime:
         )
         self._partial_since: datetime | None = None
         self.obstruction = Obstruction(threshold=settings.obstruction_threshold)
+        self.detections = ProtectDetections({
+            "person": settings.person_entity,
+            "vehicle": settings.vehicle_entity,
+            "animal": settings.animal_entity,
+        })
         self.availability = Availability(settings.camera_unavailable_after_seconds)
         self.latest_frame: np.ndarray | None = None
         self.latest_region: np.ndarray | None = None
@@ -248,6 +254,8 @@ class Runtime:
                 if self.latest_observation.obstruction is not None
                 else None
             ),
+            # UniFi Protect detections in the gate zone; web UI only for now.
+            "detections": self.detections.payload(),
             "fault": fault_reason is not None,
             "fault_reason": fault_reason,
             "open_score": round(self.latest_observation.open_score, 4),
@@ -413,7 +421,10 @@ async def run() -> None:
     await mqtt.publish()
     camera_task = asyncio.create_task(runtime.camera_loop(), name="gate-camera-worker")
     web_task = web_server_task(runtime)
-    tasks = [camera_task, web_task]
+    detections_task = asyncio.create_task(
+        runtime.detections.run(home_assistant.entity_state), name="gate-protect-detections"
+    )
+    tasks = [camera_task, web_task, detections_task]
     try:
         await asyncio.gather(*tasks)
     finally:

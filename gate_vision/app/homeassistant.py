@@ -82,6 +82,20 @@ class HomeAssistantClient:
         value = response.json().get("attributes", {}).get("last_triggered")
         return datetime.fromisoformat(value) if value else None
 
+    async def entity_state(self, entity_id: str) -> tuple[str | None, datetime | None]:
+        """An entity's state and when it last changed; (None, None) if it does not exist."""
+        entity = quote(entity_id.strip(), safe=".")
+        response = await self._client.get(
+            f"{self._base_url}/states/{entity}",
+            headers=self._headers,
+        )
+        if response.status_code == 404:
+            return None, None
+        response.raise_for_status()
+        body = response.json()
+        changed = body.get("last_changed")
+        return body.get("state"), datetime.fromisoformat(changed) if changed else None
+
     async def check_connection(self) -> None:
         response = await self._client.get(f"{self._base_url}/config", headers=self._headers)
         response.raise_for_status()
