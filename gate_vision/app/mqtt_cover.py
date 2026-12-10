@@ -24,6 +24,7 @@ ATTRIBUTE_KEYS = (
     "vision_state",
     "confirmed_state",
     "is_moving",
+    "obstructed",
     "fault",
     "fault_reason",
     "availability_reason",

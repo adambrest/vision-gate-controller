@@ -52,14 +52,42 @@ see two state changes for such a move: one when it starts and one when it ends.
 Custom states such as `partial`, `moving`, `fault`, `stopped`, or `error` are
 never emitted. They exist internally and are exposed as attributes only:
 `vision_state`, `confirmed_state`, `is_moving`, `controller_state`,
-`controller_status`, `target_state`, `fault`, `fault_reason`, `last_result`
-and a few more (`ATTRIBUTE_KEYS` in `app/mqtt_cover.py`). Attributes are
+`controller_status`, `target_state`, `obstructed`, `fault`, `fault_reason`,
+`last_result` and a few more (`ATTRIBUTE_KEYS` in `app/mqtt_cover.py`). Attributes are
 published only when one of them changes; each publish is a Home Assistant
 state change. Per-frame values such as confidence, scores and recent frames
 stay on the web UI. A gate stopped mid-travel holds its last completed cover
 state with
 `vision_state: PARTIAL`, `fault: true`, and
 `fault_reason: gate_stopped_mid_travel`.
+
+## Obstruction
+
+`obstructed` is `true` when the cover is open and something has stood in the
+gate corridor for 3 seconds: a car parked in or in front of the gateway, a
+person, or the leaf stopped part-way through closing. It returns to `false`
+after 3 clear seconds. It is an attribute for automations, for example a
+condition that `cover.main_gate` has `obstructed: false` before an unattended
+close. The app itself still closes the gate when asked; the attribute blocks
+nothing.
+
+The measure is the share of corridor columns that agree with every open
+reference less than 0.40 (`obstruction` on the web UI, 0 to 1), compared with
+`obstruction_threshold` (default 0.20; 0 disables). The overall open/closed
+similarity cannot do this job: it reads OPEN with a car in the gateway.
+
+| frames | share of corridor covered |
+| --- | --- |
+| Open references (3) | 0.00 |
+| Car in or in front of the gateway (11, day, dusk, night) | 0.25 to 0.80 |
+| One or two people in the gateway (4) | 0.04 to 0.32 |
+
+Not measured: an empty corridor in light the open references do not cover
+(rain, low sun). Each open reference held out and scored against the other
+two gives 0.00, 0.10 and 0.29, so new light can read as an obstruction. That
+error leaves an unattended close undone; it does not close on a car. A
+person is often too small to count. The gate's own safety beam remains the
+protection against closing on something.
 
 ## Availability
 

@@ -346,6 +346,32 @@ def test_held_out_open_frames_still_clear_the_parked_leaf() -> None:
         assert travel.clearance(read(held)) >= Settings().open_clearance_minimum + 0.10, held.stem
 
 
+def test_open_references_are_an_empty_corridor() -> None:
+    travel = real_classifier().travel
+    for name in labelled("open"):
+        assert travel.obstruction(real_region("open", name)) == 0.0, name
+
+
+def test_a_vehicle_in_the_gateway_covers_the_corridor_though_it_reads_open() -> None:
+    """Overall similarity calls this frame OPEN, so it cannot be the car check."""
+    observation = observe_reference(real_classifier(), "edge", "Day-open-vehicle-crossing")
+    assert observation.position is GatePosition.OPEN
+    assert observation.obstruction >= 2 * Settings().obstruction_threshold
+
+
+def test_a_leaf_standing_in_the_corridor_covers_it() -> None:
+    travel = real_classifier().travel
+    threshold = Settings().obstruction_threshold
+    clear = [
+        name
+        for kind in ("partial", "closed")
+        for name in labelled(kind)
+        if travel.obstruction(real_region(kind, name)) < threshold
+    ]
+    # The one partial the classifier also reads as OPEN: the leaf is all but parked.
+    assert clear == ["Night-partial1"]
+
+
 def test_clearance_check_only_ever_downgrades_open() -> None:
     classifier = real_classifier()
     assert classifier._require_clearance(GatePosition.CLOSED, 0.9, 0.0) == (GatePosition.CLOSED, 0.9)

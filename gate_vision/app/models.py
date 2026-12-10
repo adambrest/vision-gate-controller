@@ -81,6 +81,8 @@ class Observation:
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
     travel: float | None = None
     clearance: float | None = None
+    # Share of the corridor that does not match an open, empty one.
+    obstruction: float | None = None
 
     def payload(self) -> dict[str, object]:
         payload = asdict(self)
