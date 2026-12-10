@@ -257,13 +257,6 @@ def main() -> int:
                 f"  open clearance    {observation.clearance:.2f}  "
                 f"(OPEN needs {settings.open_clearance_minimum:.2f})"
             )
-        if observation.obstruction is not None:
-            covered = observation.obstruction >= settings.obstruction_threshold > 0
-            print(
-                f"  corridor covered  {observation.obstruction:.2f}  "
-                f"({'obstructed' if covered else 'clear'} if the cover is open; "
-                f"threshold {settings.obstruction_threshold:.2f})"
-            )
         print(
             f"  scores            open {observation.open_score:.2f}  "
             f"closed {observation.closed_score:.2f}  partial {observation.partial_score:.2f}"

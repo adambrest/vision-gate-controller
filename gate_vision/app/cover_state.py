@@ -143,44 +143,6 @@ class ObservedTravel:
         self._still_since = None
 
 
-@dataclass(slots=True)
-class Obstruction:
-    """Whether something is standing in the gate corridor.
-
-    True when the cover is open and at least `threshold` of the corridor has
-    not looked like an open, empty one for `settle_seconds`: a car parked in
-    or in front of the gateway, a person, or the leaf itself stopped part-way
-    through closing. It clears the same way, so one odd frame changes nothing.
-
-    Only an open cover is judged. A closed gate fills the corridor, and before
-    any endpoint is known the corridor says nothing. While the gate travels
-    the leaf crosses the corridor, so the value is held until the travel ends.
-    A `threshold` of 0 disables the check.
-    """
-
-    threshold: float = 0.20
-    settle_seconds: float = 3.0
-    obstructed: bool = False
-    _differs_since: datetime | None = None
-
-    def update(self, observation: Observation, *, cover_open: bool, travelling: bool) -> bool:
-        if self.threshold <= 0.0 or not cover_open:
-            self.obstructed = False
-            self._differs_since = None
-            return self.obstructed
-        if travelling or observation.obstruction is None:
-            self._differs_since = None
-            return self.obstructed
-        if (observation.obstruction >= self.threshold) is self.obstructed:
-            self._differs_since = None
-        elif self._differs_since is None:
-            self._differs_since = observation.timestamp
-        elif (observation.timestamp - self._differs_since).total_seconds() >= self.settle_seconds:
-            self.obstructed = not self.obstructed
-            self._differs_since = None
-        return self.obstructed
-
-
 def get_vision_state(
     *,
     latest: Observation,

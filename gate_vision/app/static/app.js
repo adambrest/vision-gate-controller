@@ -8,7 +8,6 @@ const elements = {
   detected: document.querySelector("#detected-state"),
   motion: document.querySelector("#motion"),
   travel: document.querySelector("#travel"),
-  obstruction: document.querySelector("#obstruction"),
   fault: document.querySelector("#fault"),
   message: document.querySelector("#message"),
   buttons: [...document.querySelectorAll("button[data-target]")],
@@ -45,10 +44,6 @@ function render(status) {
     status.travel === null || status.travel === undefined
       ? "Unknown"
       : `${Math.round(status.travel * 100)}% open`;
-  elements.obstruction.textContent =
-    status.obstruction === null || status.obstruction === undefined
-      ? "Unknown"
-      : `${status.obstructed ? "Obstructed" : "Clear"} (${Math.round(status.obstruction * 100)}% covered)`;
   elements.fault.textContent = status.fault ? status.fault_reason || "Fault" : "None";
   setControlsDisabled(!available || busy);
   // The override stays live whenever the gate is not already moving.

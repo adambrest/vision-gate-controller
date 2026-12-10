@@ -1,22 +1,5 @@
 # Changelog
 
-## 1.2.11
-
-- Add an `obstructed` attribute to `cover.main_gate`. It is `true` when the
-  cover is open and something has stood in the gate corridor for 3 seconds: a
-  car parked in or in front of the gateway, or the leaf stopped part-way
-  through closing. It clears after 3 clear seconds. Automations that close the
-  gate unattended can require `obstructed: false`.
-- The check is the share of corridor columns that do not match an open, empty
-  corridor, against `obstruction_threshold` (default 0.20; 0 disables). The
-  web UI shows the share as "Corridor".
-- The existing open/closed reading could not be used for this: it reads OPEN
-  with a car in the gateway.
-- Unfamiliar light on an empty corridor can read as an obstruction; this has
-  not been measured on the live camera. A person is often too small to count.
-- Nothing else changes. A close command is still carried out when
-  `obstructed` is true.
-
 ## 1.2.10
 
 - Report `opening`/`closing` again for travel the camera sees without a cover

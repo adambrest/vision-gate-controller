@@ -15,7 +15,6 @@ from app.config import Settings
 from app.cover_state import (
     Availability,
     ObservedTravel,
-    Obstruction,
     get_effective_cover_state,
     get_fault,
     get_vision_state,
@@ -55,7 +54,6 @@ class Runtime:
             settle_seconds=MISMATCH_SECONDS,
             timeout_seconds=settings.gate_travel_timeout_seconds,
         )
-        self.obstruction = Obstruction(threshold=settings.obstruction_threshold)
         self.availability = Availability(settings.camera_unavailable_after_seconds)
         self.latest_frame: np.ndarray | None = None
         self.latest_region: np.ndarray | None = None
@@ -159,16 +157,6 @@ class Runtime:
             at_endpoint=at_endpoint,
         )
 
-    def track_obstruction(self) -> None:
-        """Once per camera frame, after `track_travel`."""
-        controller = self.controller
-        self.obstruction.update(
-            self.latest_observation,
-            cover_open=self._last_cover_endpoint is GatePosition.OPEN,
-            travelling=(controller is not None and controller.active)
-            or self.observed_travel.target is not None,
-        )
-
     def update_availability(self) -> bool:
         """Availability is tracked apart from gate position and only here."""
         return self.availability.update(
@@ -217,12 +205,6 @@ class Runtime:
             "clearance": (
                 round(self.latest_observation.clearance, 4)
                 if self.latest_observation.clearance is not None
-                else None
-            ),
-            "obstructed": self.obstruction.obstructed,
-            "obstruction": (
-                round(self.latest_observation.obstruction, 4)
-                if self.latest_observation.obstruction is not None
                 else None
             ),
             "fault": fault_reason is not None,
@@ -280,7 +262,6 @@ class Runtime:
                 self.confirmation_current = snapshot.confirmation_current
                 self.recent_observations = snapshot.observations
                 self.track_travel()
-                self.track_obstruction()
                 frame_completed_at = loop.time()
                 last_sample_at = cycle_started
                 self._completed_frame_times.append(frame_completed_at)

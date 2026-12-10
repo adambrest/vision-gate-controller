@@ -74,13 +74,6 @@ last completed one. HomeKit and Home Assistant commands share the MQTT cover
 path and cannot be distinguished by this app.
 The default endpoint travel tolerance is 0.10.
 
-The `obstructed` attribute is `true` when the cover is open and something has
-stood in the gate corridor for 3 seconds: a car in or in front of the gateway,
-or the leaf stopped part-way. Use it as a condition in automations that close
-the gate unattended. `obstruction_threshold` (default 0.20) sets how much of
-the corridor must be covered; 0 disables it. Unfamiliar light can read as an
-obstruction. The app does not refuse a close command because of it.
-
 A single failed camera frame does not withdraw availability. The default camera
 offline threshold is fifteen seconds; missing references prevent monitoring
 immediately. Camera vision is not an obstruction sensor, and the gate’s physical
