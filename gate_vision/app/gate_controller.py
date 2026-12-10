@@ -100,9 +100,13 @@ class GateController:
         mismatch_seconds: float = MISMATCH_SECONDS,
         pulse_grace_seconds: float = PULSE_GRACE_SECONDS,
         on_change: ChangeCallback | None = None,
+        obstructed: Callable[[], bool] | None = None,
     ) -> None:
         self.relay = relay
         self.vision = vision
+        # Whether something stands in the open gate's corridor. A close command
+        # is refused while it says so.
+        self.obstructed = obstructed or (lambda: False)
         self.travel_timeout_seconds = travel_timeout_seconds
         self.mismatch_seconds = mismatch_seconds
         self.pulse_grace_seconds = pulse_grace_seconds
@@ -326,6 +330,12 @@ class GateController:
                 OperationResult.ALREADY_AT_TARGET,
                 ControllerState.SUCCESS,
                 f"Gate is already {target.value}",
+            )
+        if target is GateTarget.CLOSED and self.obstructed():
+            return await self._finish(
+                OperationResult.OBSTRUCTED,
+                ControllerState.ABORTED,
+                "Something is in the gate corridor; no close command sent",
             )
         latest = await self.vision.snapshot()
         if latest.latest.is_moving:

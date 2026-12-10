@@ -87,6 +87,42 @@ async def test_open_to_closed_succeeds_with_one_pulse() -> None:
 
 
 @pytest.mark.asyncio
+async def test_close_is_refused_while_the_corridor_is_obstructed() -> None:
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.OPEN, 3)
+    blocked = True
+    gate = GateController(
+        relay, vision, travel_timeout_seconds=0.2, pulse_grace_seconds=0.0,
+        obstructed=lambda: blocked,
+    )
+    assert await gate.request_state(GateTarget.CLOSED) == OperationResult.OBSTRUCTED
+    assert relay.pulses == []
+    assert not gate.active
+    # Once the corridor is clear the same command goes through.
+    blocked = False
+    task = asyncio.create_task(gate.request_state(GateTarget.CLOSED))
+    await wait_for_pulses(relay, 1)
+    await add(vision, GatePosition.CLOSED, 3, start=relay.pulses[0].sent_at, step=1)
+    assert await task == OperationResult.SUCCESS
+
+
+@pytest.mark.asyncio
+async def test_obstruction_never_blocks_an_open_command_or_the_manual_override() -> None:
+    vision, relay = RollingVision(), FakeRelay()
+    await add(vision, GatePosition.CLOSED, 3)
+    gate = GateController(
+        relay, vision, travel_timeout_seconds=0.2, pulse_grace_seconds=0.0,
+        obstructed=lambda: True,
+    )
+    task = asyncio.create_task(gate.request_state(GateTarget.OPEN))
+    await wait_for_pulses(relay, 1)
+    await add(vision, GatePosition.OPEN, 3, start=relay.pulses[0].sent_at, step=1)
+    assert await task == OperationResult.SUCCESS
+    assert await gate.manual_pulse() == OperationResult.MANUAL_PULSE_SENT
+    assert len(relay.pulses) == 2
+
+
+@pytest.mark.asyncio
 async def test_already_at_target_uses_no_pulse() -> None:
     vision, relay = RollingVision(), FakeRelay()
     await add(vision, GatePosition.OPEN, 3)

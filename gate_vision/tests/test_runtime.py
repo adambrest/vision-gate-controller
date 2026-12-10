@@ -298,3 +298,18 @@ async def test_fault_reaches_homekit_as_its_obstruction_flag() -> None:
     await mqtt.publish()
     flags = [json.loads(m)["obstruction-detected"] for m in messages(client, ATTRIBUTES_TOPIC)]
     assert flags == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_corridor_obstruction_reaches_homekit_as_its_obstruction_flag() -> None:
+    status = {"available": True, "cover_state": "open", "fault": False, "obstructed": False}
+    mqtt = MqttCover(lambda: status)
+    client = Client()
+    mqtt._client = client
+    await mqtt.publish()
+    status["obstructed"] = True
+    await mqtt.publish()
+    status["obstructed"] = False
+    await mqtt.publish()
+    flags = [json.loads(m)["obstruction-detected"] for m in messages(client, ATTRIBUTES_TOPIC)]
+    assert flags == [False, True, False]

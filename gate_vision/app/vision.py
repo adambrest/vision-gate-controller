@@ -70,6 +70,11 @@ NEAR_OPEN_SIMILARITY = 0.88
 NEAR_OPEN_MARGIN = 0.08
 NEAR_CLOSED_SIMILARITY = 0.91
 NEAR_CLOSED_MARGIN = 0.10
+# A corridor column agreeing with every open reference less than this shows
+# something other than the empty corridor. Columns of an empty corridor in
+# light the references do not cover score about 0.55 to 0.8; columns covered
+# by a car score about 0 to 0.35.
+OBSTRUCTION_MATCH = 0.40
 
 
 def decode_frame(encoded: np.ndarray) -> np.ndarray | None:
@@ -254,6 +259,24 @@ class GateTravel:
         ])
         return float(band.mean()) if band.size else None
 
+    def obstruction(self, region: np.ndarray) -> float | None:
+        """Share of the corridor that does not look like an open, empty one.
+
+        0.0 is the open references themselves. A car, a person or the gate
+        leaf standing in the corridor each cover a run of columns, and those
+        columns stop agreeing with every open reference. The region's overall
+        similarity cannot say this: it still reads OPEN with a car parked in
+        the gateway, because most of the corridor is unchanged.
+
+        A closed or part-open gate scores high as well. Whether that counts
+        as an obstruction is decided by `Obstruction`, not here.
+        """
+        if not self.ready:
+            return None
+        current = self._column_normalise(self._prepare(region))
+        match = self._smooth(self._best_match(current, self._open))[self._parked_end :]
+        return float((match < OBSTRUCTION_MATCH).mean()) if match.size else None
+
 
 class ReferenceClassifier:
     """Small HOG/layout matcher that uses every labeled reference file."""
@@ -425,6 +448,7 @@ class ReferenceClassifier:
             travel=travel,
             clearance=clearance,
             near=near,
+            obstruction=self.travel.obstruction(region),
         ), region
 
     def _require_clearance(

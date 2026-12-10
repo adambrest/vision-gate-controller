@@ -67,6 +67,8 @@ class OperationResult(StrEnum):
     # was dropped and the gate left for a person to deal with.
     OTHER_ENDPOINT = "OTHER_ENDPOINT"
     STOPPED_PART_WAY = "STOPPED_PART_WAY"
+    # A close command while something stands in the open gate's corridor.
+    OBSTRUCTED = "OBSTRUCTED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +85,8 @@ class Observation:
     clearance: float | None = None
     # For a PARTIALLY_OPEN reading close to an endpoint: that endpoint.
     near: GatePosition | None = None
+    # Share of the corridor that does not match an open, empty one.
+    obstruction: float | None = None
 
     def payload(self) -> dict[str, object]:
         payload = asdict(self)

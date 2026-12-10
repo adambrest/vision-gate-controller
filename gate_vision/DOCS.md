@@ -14,8 +14,8 @@ provides `cover.main_gate` through the local broker and MQTT integration.
 The cover supports open and close. It reports `open`, `closed`, `opening`,
 `closing`, or `unknown`; Home Assistant shows `unavailable` when monitoring is
 unavailable. Richer vision, controller, and fault information appears as
-attributes. The fault also appears in HomeKit as the gate's obstruction (error)
-flag, through the `obstruction-detected` attribute. Home Assistant owns icons
+attributes. An obstructed corridor and the fault both appear in HomeKit as the
+gate's obstruction (error) flag, through the `obstruction-detected` attribute. Home Assistant owns icons
 and HomeKit presentation.
 
 A still gate read as almost open for 3 frames is confirmed open; almost closed
@@ -79,6 +79,16 @@ for 5 seconds without reaching a confirmed endpoint, the cover returns to its
 last completed one. HomeKit and Home Assistant commands share the MQTT cover
 path and cannot be distinguished by this app.
 The default endpoint travel tolerance is 0.10.
+
+The `obstructed` attribute is `true` when the cover is open and something has
+stood in the gate corridor for 3 seconds: a car in or in front of the gateway,
+or the leaf stopped part-way. While it is `true`, close commands are refused
+as `OBSTRUCTED` with no pulse; open commands and the manual relay pulse still
+work. `corridor_clear_since` gives the time the open corridor was last judged
+clear and still, for automations that close the gate unattended (see the
+README for an overnight auto-close). `obstruction_threshold` (default 0.20)
+sets how much of the corridor must be covered; 0 disables it. Unfamiliar light
+can read as an obstruction and refuse a close.
 
 A single failed camera frame does not withdraw availability. The default camera
 offline threshold is fifteen seconds; missing references prevent monitoring

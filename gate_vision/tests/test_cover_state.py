@@ -7,7 +7,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.cover_state import Availability, get_effective_cover_state, get_fault, get_vision_state
+from app.cover_state import (
+    Availability,
+    Obstruction,
+    get_effective_cover_state,
+    get_fault,
+    get_vision_state,
+)
 from app.gate_controller import GateController
 from app.main import Runtime
 from app.models import (
@@ -324,6 +330,7 @@ def sync(runtime: Runtime, harness: Harness) -> dict:
     runtime.update_availability()
     runtime.track_travel()
     runtime.track_partial()
+    runtime.track_obstruction()
     return runtime.status_payload()
 
 
@@ -571,3 +578,115 @@ async def test_cover_reports_the_camera_endpoint_when_a_command_is_contradicted(
     await harness.see(GatePosition.CLOSED, 1, confidence=0.74)
     assert await task == OperationResult.OTHER_ENDPOINT
     assert sync(runtime, harness)["cover_state"] == "closed"
+
+
+def corridor(share: float | None, seconds: float, *, moving: bool = False) -> Observation:
+    return Observation(
+        GatePosition.OPEN,
+        0.9,
+        is_moving=moving,
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds),
+        obstruction=share,
+    )
+
+
+def test_a_car_in_the_corridor_is_an_obstruction_after_three_seconds() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    assert not obstruction.update(corridor(0.0, 0), cover_open=True, travelling=False)
+    assert not obstruction.update(corridor(0.5, 1), cover_open=True, travelling=False)
+    assert not obstruction.update(corridor(0.5, 3), cover_open=True, travelling=False)
+    assert obstruction.update(corridor(0.5, 4), cover_open=True, travelling=False)
+    # It clears the same way once the corridor is empty again.
+    assert obstruction.update(corridor(0.0, 5), cover_open=True, travelling=False)
+    assert obstruction.update(corridor(0.0, 7), cover_open=True, travelling=False)
+    assert not obstruction.update(corridor(0.0, 8), cover_open=True, travelling=False)
+
+
+def test_one_odd_frame_does_not_change_the_obstruction() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    obstruction.update(corridor(0.5, 0), cover_open=True, travelling=False)
+    obstruction.update(corridor(0.0, 1), cover_open=True, travelling=False)
+    obstruction.update(corridor(0.5, 2), cover_open=True, travelling=False)
+    assert not obstruction.update(corridor(0.5, 4), cover_open=True, travelling=False)
+    assert obstruction.update(corridor(0.5, 5), cover_open=True, travelling=False)
+
+
+def test_only_an_open_cover_is_judged() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    obstruction.update(corridor(0.9, 0), cover_open=True, travelling=False)
+    assert obstruction.update(corridor(0.9, 3), cover_open=True, travelling=False)
+    assert not obstruction.update(corridor(0.9, 4), cover_open=False, travelling=False)
+    for second in range(5, 12):
+        assert not obstruction.update(corridor(0.9, second), cover_open=False, travelling=False)
+
+
+def test_the_travelling_leaf_is_not_an_obstruction() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    for second in range(0, 20):
+        assert not obstruction.update(
+            corridor(0.9, second, moving=True), cover_open=True, travelling=True
+        )
+    # Travel over and the corridor still covered: the leaf stopped part-way.
+    assert not obstruction.update(corridor(0.9, 20), cover_open=True, travelling=False)
+    assert obstruction.update(corridor(0.9, 23), cover_open=True, travelling=False)
+
+
+def test_a_zero_threshold_disables_the_obstruction_check() -> None:
+    obstruction = Obstruction(threshold=0.0)
+    for second in range(0, 10):
+        assert not obstruction.update(corridor(1.0, second), cover_open=True, travelling=False)
+
+
+@pytest.mark.asyncio
+async def test_status_payload_and_cover_attributes_carry_obstructed() -> None:
+    from app.mqtt_cover import MqttCover
+
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    for second in range(0, 5):
+        harness.latest = corridor(0.6, second)
+        harness.confirmed = GatePosition.OPEN
+        harness.confirmation_current = True
+        status = sync(runtime, harness)
+    assert status["obstructed"] is True
+    assert status["obstruction"] == 0.6
+    assert status["corridor_clear_since"] is None
+    attributes = MqttCover.attributes(status)
+    assert attributes["obstructed"] is True
+    # HomeKit shows the obstruction as the gate's error, with no fault.
+    assert status["fault"] is False
+    assert attributes["obstruction-detected"] is True
+
+
+def test_clear_since_marks_when_the_open_corridor_became_clear_and_still() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    start = corridor(0.0, 0).timestamp
+    obstruction.update(corridor(0.0, 0), cover_open=True, travelling=False)
+    obstruction.update(corridor(0.0, 60), cover_open=True, travelling=False)
+    assert obstruction.clear_since == start
+    # A car driving straight through never obstructs, but it is activity.
+    obstruction.update(corridor(0.5, 61, moving=True), cover_open=True, travelling=False)
+    assert obstruction.clear_since is None
+    obstruction.update(corridor(0.0, 62), cover_open=True, travelling=False)
+    assert obstruction.clear_since == start + timedelta(seconds=62)
+    # A parked car: unset once it counts as an obstruction, and only reset
+    # once the corridor has been judged clear again.
+    for second in range(63, 67):
+        obstruction.update(corridor(0.6, second), cover_open=True, travelling=False)
+    assert obstruction.obstructed and obstruction.clear_since is None
+    for second in range(67, 71):
+        obstruction.update(corridor(0.0, second), cover_open=True, travelling=False)
+    assert not obstruction.obstructed
+    assert obstruction.clear_since == start + timedelta(seconds=70)
+
+
+def test_clear_since_is_unset_unless_the_cover_is_open_and_still() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    obstruction.update(corridor(0.0, 0), cover_open=False, travelling=False)
+    assert obstruction.clear_since is None
+    obstruction.update(corridor(0.0, 1), cover_open=True, travelling=True)
+    assert obstruction.clear_since is None
+    obstruction.update(corridor(0.0, 2), cover_open=True, travelling=False)
+    assert obstruction.clear_since is not None
+    obstruction.update(corridor(0.0, 3), cover_open=False, travelling=False)
+    assert obstruction.clear_since is None

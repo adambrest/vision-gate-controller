@@ -39,6 +39,7 @@ PROBLEM_RESULTS = {
     OperationResult.FAILED_AFTER_3_ATTEMPTS,
     OperationResult.OTHER_ENDPOINT,
     OperationResult.STOPPED_PART_WAY,
+    OperationResult.OBSTRUCTED,
 }
 
 ScriptProbe = Callable[[], Awaitable[datetime | None]]

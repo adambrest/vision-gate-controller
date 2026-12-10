@@ -36,6 +36,8 @@ NON_FAULT_RESULTS = {
     OperationResult.MANUAL_PULSE_SENT,
     OperationResult.ALREADY_AT_TARGET,
     OperationResult.SUPERSEDED,
+    # A refused close is reported through `obstructed`, not as a fault.
+    OperationResult.OBSTRUCTED,
 }
 
 
@@ -141,6 +143,59 @@ class ObservedTravel:
         self.target = None
         self._started_at = None
         self._still_since = None
+
+
+@dataclass(slots=True)
+class Obstruction:
+    """Whether something is standing in the gate corridor.
+
+    True when the cover is open and at least `threshold` of the corridor has
+    not looked like an open, empty one for `settle_seconds`: a car parked in
+    or in front of the gateway, a person, or the leaf itself stopped part-way
+    through closing. It clears the same way, so one odd frame changes nothing.
+
+    Only an open cover is judged. A closed gate fills the corridor, and before
+    any endpoint is known the corridor says nothing. While the gate travels
+    the leaf crosses the corridor, so the value is held until the travel ends.
+    A `threshold` of 0 disables the check.
+
+    While true, the controller refuses close commands, and Home Assistant's
+    HomeKit bridge shows the gate with an obstruction error.
+    """
+
+    threshold: float = 0.20
+    settle_seconds: float = 3.0
+    obstructed: bool = False
+    # When the open, still corridor was last judged clear; None while it is
+    # obstructed, travelling, not open or unjudged. Changes only on those
+    # events, so an automation can wait for "clear for 5 minutes" without a
+    # per-second attribute.
+    clear_since: datetime | None = None
+    _differs_since: datetime | None = None
+
+    def update(self, observation: Observation, *, cover_open: bool, travelling: bool) -> bool:
+        if self.threshold <= 0.0 or not cover_open:
+            self.obstructed = False
+            self.clear_since = None
+            self._differs_since = None
+            return self.obstructed
+        if travelling or observation.obstruction is None:
+            self.clear_since = None
+            self._differs_since = None
+            return self.obstructed
+        if (observation.obstruction >= self.threshold) is self.obstructed:
+            self._differs_since = None
+        elif self._differs_since is None:
+            self._differs_since = observation.timestamp
+        elif (observation.timestamp - self._differs_since).total_seconds() >= self.settle_seconds:
+            self.obstructed = not self.obstructed
+            self._differs_since = None
+        if self.obstructed or observation.is_moving:
+            # Motion in the corridor is activity even when nothing stops in it.
+            self.clear_since = None
+        elif self.clear_since is None:
+            self.clear_since = observation.timestamp
+        return self.obstructed
 
 
 def get_vision_state(

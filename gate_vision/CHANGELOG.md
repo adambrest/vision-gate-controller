@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.15
+
+Brings back the corridor `obstructed` attribute from 1.2.11, on top of 1.2.14,
+and makes it act on the gate.
+
+- `obstructed` is `true` when the cover is open and something has stood in the
+  gate corridor for 3 seconds (a car, a person large enough to count, or the
+  leaf stopped part-way). It clears after 3 clear seconds. The web UI shows the
+  covered share as "Corridor"; `obstruction_threshold` (default 0.20; 0
+  disables) sets the bar.
+- While it is `true`, a close command from Home Assistant, HomeKit or the web
+  UI is refused as `OBSTRUCTED` and no pulse is sent. Open commands and the
+  web UI's manual relay pulse are unaffected.
+- HomeKit: `obstruction-detected` is now `obstructed` or `fault`, so the Home
+  app shows the gate's obstruction error while something is in the corridor.
+- New attribute `corridor_clear_since`: when the open corridor was last judged
+  clear and still. Motion in the corridor resets it. The README has an
+  overnight auto-close automation (00:00, 02:00, 04:00) that waits for 5 clear
+  minutes.
+- Unfamiliar light on an empty corridor (rain, low sun) has not been measured
+  on the live camera and can read as an obstruction, which would refuse a
+  close until it clears.
+
 ## 1.2.14
 
 Built on 1.2.10. The changes in 1.2.11 to 1.2.13 (the corridor `obstructed`

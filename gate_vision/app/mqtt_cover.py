@@ -24,6 +24,8 @@ ATTRIBUTE_KEYS = (
     "vision_state",
     "confirmed_state",
     "is_moving",
+    "obstructed",
+    "corridor_clear_since",
     "fault",
     "fault_reason",
     "availability_reason",
@@ -36,7 +38,8 @@ ATTRIBUTE_KEYS = (
 )
 # Home Assistant's HomeKit bridge copies a cover attribute of this name to the
 # garage door's ObstructionDetected flag, which the Home app shows as an error
-# on the gate. It carries the `fault` flag; nothing else in HomeKit can.
+# on the gate. It carries `obstructed` (something in the open gate's corridor)
+# and the `fault` flag; nothing else in HomeKit can.
 HOMEKIT_ERROR_ATTRIBUTE = "obstruction-detected"
 
 
@@ -201,7 +204,9 @@ class MqttCover:
         Per-frame values (scores, timestamps, recent frames) stay on the web UI.
         """
         attributes = {key: status.get(key) for key in ATTRIBUTE_KEYS}
-        attributes[HOMEKIT_ERROR_ATTRIBUTE] = status.get("fault") is True
+        attributes[HOMEKIT_ERROR_ATTRIBUTE] = (
+            status.get("obstructed") is True or status.get("fault") is True
+        )
         return attributes
 
     @staticmethod

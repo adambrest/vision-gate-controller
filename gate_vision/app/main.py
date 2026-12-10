@@ -15,6 +15,7 @@ from app.config import Settings
 from app.cover_state import (
     Availability,
     ObservedTravel,
+    Obstruction,
     get_effective_cover_state,
     get_fault,
     get_vision_state,
@@ -57,6 +58,7 @@ class Runtime:
             timeout_seconds=settings.gate_travel_timeout_seconds,
         )
         self._partial_since: datetime | None = None
+        self.obstruction = Obstruction(threshold=settings.obstruction_threshold)
         self.availability = Availability(settings.camera_unavailable_after_seconds)
         self.latest_frame: np.ndarray | None = None
         self.latest_region: np.ndarray | None = None
@@ -174,6 +176,15 @@ class Runtime:
             return False
         held = (self.latest_observation.timestamp - self._partial_since).total_seconds()
         return held >= PARTIAL_FAULT_SECONDS
+    def track_obstruction(self) -> None:
+        """Once per camera frame, after `track_travel`."""
+        controller = self.controller
+        self.obstruction.update(
+            self.latest_observation,
+            cover_open=self._last_cover_endpoint is GatePosition.OPEN,
+            travelling=(controller is not None and controller.active)
+            or self.observed_travel.target is not None,
+        )
 
     def update_availability(self) -> bool:
         """Availability is tracked apart from gate position and only here."""
@@ -224,6 +235,17 @@ class Runtime:
             "clearance": (
                 round(self.latest_observation.clearance, 4)
                 if self.latest_observation.clearance is not None
+                else None
+            ),
+            "obstructed": self.obstruction.obstructed,
+            "corridor_clear_since": (
+                self.obstruction.clear_since.isoformat()
+                if self.obstruction.clear_since is not None
+                else None
+            ),
+            "obstruction": (
+                round(self.latest_observation.obstruction, 4)
+                if self.latest_observation.obstruction is not None
                 else None
             ),
             "fault": fault_reason is not None,
@@ -282,6 +304,7 @@ class Runtime:
                 self.recent_observations = snapshot.observations
                 self.track_travel()
                 self.track_partial()
+                self.track_obstruction()
                 frame_completed_at = loop.time()
                 last_sample_at = cycle_started
                 self._completed_frame_times.append(frame_completed_at)
@@ -372,6 +395,7 @@ async def run() -> None:
         vision,
         travel_timeout_seconds=settings.gate_travel_timeout_seconds,
         on_change=runtime.publish_status,
+        obstructed=lambda: runtime.obstruction.obstructed,
     )
     runtime.attach(controller, mqtt)
     mqtt.set_controller(controller)
