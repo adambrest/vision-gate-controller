@@ -1,13 +1,5 @@
 # Changelog
 
-## 1.2.12
-
-- `gate_stopped_mid_travel` is reported only after the partial reading has held
-  for 10 seconds while still. A single partial frame on a closed gate no longer
-  raises the fault. `vision_state` still shows `PARTIAL` immediately.
-- Nothing else changes: endpoint classification, command handling and
-  `obstructed` are as in 1.2.11.
-
 ## 1.2.11
 
 - Add an `obstructed` attribute to `cover.main_gate`. It is `true` when the

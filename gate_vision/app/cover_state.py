@@ -207,19 +207,13 @@ def get_fault(
     controller_active: bool,
     vision_state: VisionState,
     last_result: OperationResult | None,
-    partial_settled: bool = True,
 ) -> str | None:
-    """Diagnostic fault reason, or None. Never a Home Assistant cover state.
-
-    A single partial frame is not a stopped gate: the classifier is least sure
-    at the ends of travel. `partial_settled` says the partial reading has held
-    long enough to report a fault.
-    """
+    """Diagnostic fault reason, or None. Never a Home Assistant cover state."""
     if not available:
         return availability_reason or "unavailable"
     if controller_active:
         return None
-    if vision_state is VisionState.PARTIAL and partial_settled:
+    if vision_state is VisionState.PARTIAL:
         return "gate_stopped_mid_travel"
     if vision_state in (VisionState.OPEN, VisionState.CLOSED):
         # The gate reached a confident endpoint, so an older failure is spent.
