@@ -658,6 +658,59 @@ async def test_status_payload_and_cover_attributes_carry_obstructed() -> None:
     assert attributes["obstruction-detected"] is True
 
 
+@pytest.mark.asyncio
+async def test_a_closed_reading_clears_obstructed_while_the_last_endpoint_still_says_open() -> None:
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    for second in range(0, 5):
+        harness.latest = corridor(0.6, second)
+        harness.confirmed = GatePosition.OPEN
+        harness.confirmation_current = True
+        status = sync(runtime, harness)
+    assert status["obstructed"] is True
+    # The gate closes; confirmation has not caught up, so the last completed
+    # endpoint is still OPEN, and the closed leaf fills the corridor.
+    harness.confirmation_current = False
+    for second, position in ((5, GatePosition.PARTIALLY_OPEN), (6, GatePosition.CLOSED)):
+        harness.latest = Observation(
+            position,
+            0.9,
+            timestamp=corridor(0.0, second).timestamp,
+            obstruction=0.92,
+            near=GatePosition.CLOSED if position is GatePosition.PARTIALLY_OPEN else None,
+        )
+        status = sync(runtime, harness)
+        assert status["obstructed"] is False, position
+
+
+@pytest.mark.asyncio
+async def test_a_non_open_reading_never_makes_the_corridor_obstructed() -> None:
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    for second in range(0, 3):
+        harness.latest = corridor(0.0, second)
+        harness.confirmed = GatePosition.OPEN
+        harness.confirmation_current = True
+        sync(runtime, harness)
+    # Part-open readings with a covered corridor are not judged at all.
+    for second in range(3, 20):
+        harness.latest = Observation(
+            GatePosition.PARTIALLY_OPEN,
+            0.8,
+            timestamp=corridor(0.0, second).timestamp,
+            obstruction=0.9,
+        )
+        assert sync(runtime, harness)["obstructed"] is False
+
+
+def test_travel_clears_an_obstruction_at_once() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    for second in range(0, 5):
+        obstruction.update(corridor(0.6, second), cover_open=True, travelling=False)
+    assert obstruction.obstructed
+    assert not obstruction.update(corridor(0.9, 5, moving=True), cover_open=True, travelling=True)
+
+
 def test_clear_since_marks_when_the_open_corridor_became_clear_and_still() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
     start = corridor(0.0, 0).timestamp

@@ -63,10 +63,20 @@
 
       <section aria-labelledby="detections-title">
         <div class="section-heading">
-          <h2 id="detections-title">Gate zone (UniFi Protect)</h2>
+          <h2 id="detections-title">UniFi Protect, raw from Home Assistant</h2>
           <span>Display only</span>
         </div>
-        <div id="detections" class="status-grid detections"></div>
+        <p class="hint">Every binary sensor and event entity on the camera's device,
+          as Home Assistant reports it, read once a second.</p>
+        <p id="detections-error" class="hint"></p>
+        <div class="table-wrap">
+          <table class="detections">
+            <thead>
+              <tr><th>Entity</th><th>State</th><th>Changed</th><th>Attributes</th></tr>
+            </thead>
+            <tbody id="detections"></tbody>
+          </table>
+        </div>
       </section>
 
       <section class="controls" aria-label="Gate controls">

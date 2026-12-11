@@ -11,6 +11,7 @@ const elements = {
   obstruction: document.querySelector("#obstruction"),
   fault: document.querySelector("#fault"),
   detections: document.querySelector("#detections"),
+  detectionsError: document.querySelector("#detections-error"),
   message: document.querySelector("#message"),
   buttons: [...document.querySelectorAll("button[data-target]")],
   pulse: document.querySelector("#pulse-button"),
@@ -38,39 +39,38 @@ function elapsed(since) {
   return `${Math.round(seconds / 3600)} h`;
 }
 
-const DETECTION_TEXT = {
-  on: "Detected",
-  off: "Clear",
-  unavailable: "Unavailable",
-  unknown: "Unknown",
-  not_found: "Entity not found",
-  error: "Read failed",
-};
-
+// Raw Home Assistant state objects, shown as reported. Rebuilt each refresh.
 function renderDetections(detections) {
-  const items = detections || [];
-  if (!items.length) {
-    elements.detections.textContent = "No Protect sensors configured";
-    return;
+  const data = detections || {};
+  const items = data.entities || [];
+  const rows = items.map((item) => {
+    const row = document.createElement("tr");
+    row.classList.toggle("detected", item.state === "on");
+    const entity = document.createElement("td");
+    entity.textContent = item.entity_id;
+    const state = document.createElement("td");
+    state.className = "raw-state";
+    state.textContent = item.state === null || item.state === undefined ? "(waiting)" : item.state;
+    const changed = document.createElement("td");
+    changed.textContent = item.last_changed ? `${elapsed(item.last_changed)} ago` : "";
+    changed.title = item.last_changed || "";
+    const attributes = document.createElement("td");
+    const pre = document.createElement("pre");
+    pre.textContent = JSON.stringify(item.attributes ?? item.error ?? {}, null, 0);
+    attributes.append(pre);
+    row.append(entity, state, changed, attributes);
+    return row;
+  });
+  if (!rows.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.textContent = data.error || `No binary_sensor or event entities found on ${data.camera_entity || "the camera"}'s device yet`;
+    row.append(cell);
+    rows.push(row);
   }
-  // Rebuilt each refresh; three small cards.
-  elements.detections.replaceChildren(
-    ...items.map((item) => {
-      const card = document.createElement("article");
-      card.classList.toggle("detected", Boolean(item.detected));
-      const label = document.createElement("span");
-      label.textContent = item.kind;
-      label.title = item.entity;
-      const value = document.createElement("strong");
-      const text = item.state === null ? "Waiting" : DETECTION_TEXT[item.state] || item.state;
-      const age = item.state === "on" || item.state === "off" ? elapsed(item.since) : "";
-      value.textContent = age ? `${text} · ${age}` : text;
-      const entity = document.createElement("small");
-      entity.textContent = item.entity;
-      card.append(label, value, entity);
-      return card;
-    }),
-  );
+  elements.detections.replaceChildren(...rows);
+  elements.detectionsError.textContent = items.length && data.error ? data.error : "";
 }
 
 function render(status) {
@@ -93,7 +93,11 @@ function render(status) {
   elements.obstruction.textContent =
     status.obstruction === null || status.obstruction === undefined
       ? "Unknown"
-      : `${status.obstructed ? "Obstructed" : "Clear"} (${Math.round(status.obstruction * 100)}% covered)`;
+      : status.obstructed
+        ? `Obstructed (${Math.round(status.obstruction * 100)}% covered)`
+        : status.cover_state === "open" && status.vision_state === "OPEN"
+          ? `Clear (${Math.round(status.obstruction * 100)}% covered)`
+          : "Not judged (gate not open)";
   elements.fault.textContent = status.fault ? status.fault_reason || "Fault" : "None";
   setControlsDisabled(!available || busy);
   // The override stays live whenever the gate is not already moving.

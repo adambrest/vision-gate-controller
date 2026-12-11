@@ -80,9 +80,10 @@ last completed one. HomeKit and Home Assistant commands share the MQTT cover
 path and cannot be distinguished by this app.
 The default endpoint travel tolerance is 0.10.
 
-The `obstructed` attribute is `true` when the cover is open and something has
+The `obstructed` attribute is `true` when the gate is open and something has
 stood in the gate corridor for 3 seconds: a car in or in front of the gateway,
-or the leaf stopped part-way. While it is `true`, close commands are refused
+or a person. Any closed reading or gate travel clears it at once. While it is
+`true`, close commands are refused
 as `OBSTRUCTED` with no pulse; open commands and the manual relay pulse still
 work. `corridor_clear_since` gives the time the open corridor was last judged
 clear and still, for automations that close the gate unattended (see the
@@ -90,9 +91,11 @@ README for an overnight auto-close). `obstruction_threshold` (default 0.20)
 sets how much of the corridor must be covered; 0 disables it. Unfamiliar light
 can read as an obstruction and refuse a close.
 
-The web UI also shows the UniFi Protect person, vehicle and animal sensors
-for the gate zone (`person_entity`, `vehicle_entity`, `animal_entity`). They
-are display only and do not yet affect `obstructed` or commands.
+The web UI also shows, raw, every binary sensor and event entity on the
+camera's Home Assistant device (UniFi Protect detections among them), plus
+any named in `person_entity`, `vehicle_entity` or `animal_entity`. They are
+display only and do not yet affect `obstructed` or commands. Home Assistant
+reports detections per camera, not per Protect zone.
 
 A single failed camera frame does not withdraw availability. The default camera
 offline threshold is fifteen seconds; missing references prevent monitoring

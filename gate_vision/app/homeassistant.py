@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -82,19 +84,30 @@ class HomeAssistantClient:
         value = response.json().get("attributes", {}).get("last_triggered")
         return datetime.fromisoformat(value) if value else None
 
-    async def entity_state(self, entity_id: str) -> tuple[str | None, datetime | None]:
-        """An entity's state and when it last changed; (None, None) if it does not exist."""
+    async def entity_raw(self, entity_id: str) -> dict[str, Any] | None:
+        """The entity's state object exactly as Home Assistant returns it; None if missing."""
         entity = quote(entity_id.strip(), safe=".")
         response = await self._client.get(
             f"{self._base_url}/states/{entity}",
             headers=self._headers,
         )
         if response.status_code == 404:
-            return None, None
+            return None
         response.raise_for_status()
-        body = response.json()
-        changed = body.get("last_changed")
-        return body.get("state"), datetime.fromisoformat(changed) if changed else None
+        return response.json()
+
+    async def device_entities(self, entity_id: str) -> list[str]:
+        """Every entity on the same Home Assistant device as `entity_id`."""
+        template = (
+            "{{ device_entities(device_id(%s)) | list | to_json }}" % json.dumps(entity_id.strip())
+        )
+        response = await self._client.post(
+            f"{self._base_url}/template",
+            headers={**self._headers, "Content-Type": "application/json"},
+            json={"template": template},
+        )
+        response.raise_for_status()
+        return [str(item) for item in json.loads(response.text or "[]")]
 
     async def check_connection(self) -> None:
         response = await self._client.get(f"{self._base_url}/config", headers=self._headers)

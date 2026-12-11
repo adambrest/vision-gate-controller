@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.17
+
+- Fix: `obstructed` could be true on a closed gate. It was judged while the
+  last completed endpoint said OPEN, which lags a close, and it was held
+  through travel. It now clears at once on any closed reading (raw,
+  near-closed or confirmed) and on any travel, and is judged only on frames
+  that read the gate as OPEN. The leaf stopped part-way no longer counts;
+  that remains the `gate_stopped_mid_travel` fault.
+- The web UI's Corridor card says "Not judged (gate not open)" unless the gate
+  is open.
+- The UniFi Protect section now shows the raw Home Assistant state object
+  (state, last change, attributes) of every binary sensor and event entity on
+  the camera's device, found automatically and refreshed once a second. The
+  guessed `person_entity`/`vehicle_entity`/`animal_entity` defaults are gone;
+  the options remain for adding entities from elsewhere. Still display only.
+
 ## 1.2.16
 
 - The web UI shows the UniFi Protect person, vehicle and animal sensors for

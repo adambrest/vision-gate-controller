@@ -149,15 +149,16 @@ class ObservedTravel:
 class Obstruction:
     """Whether something is standing in the gate corridor.
 
-    True when the cover is open and at least `threshold` of the corridor has
+    True when the gate is open and at least `threshold` of the corridor has
     not looked like an open, empty one for `settle_seconds`: a car parked in
-    or in front of the gateway, a person, or the leaf itself stopped part-way
-    through closing. It clears the same way, so one odd frame changes nothing.
+    or in front of the gateway, or a person. It clears the same way, so one
+    odd frame changes nothing.
 
-    Only an open cover is judged. A closed gate fills the corridor, and before
-    any endpoint is known the corridor says nothing. While the gate travels
-    the leaf crosses the corridor, so the value is held until the travel ends.
-    A `threshold` of 0 disables the check.
+    It is never true unless the gate is open. A closed gate fills the
+    corridor, so `cover_open` false (any closed reading, or no open endpoint)
+    or travel clears it at once. Only frames where the camera reads the gate
+    itself as OPEN are judged (`judge`); other frames hold the value. A
+    `threshold` of 0 disables the check.
 
     While true, the controller refuses close commands, and Home Assistant's
     HomeKit bridge shows the gate with an obstruction error.
@@ -173,13 +174,20 @@ class Obstruction:
     clear_since: datetime | None = None
     _differs_since: datetime | None = None
 
-    def update(self, observation: Observation, *, cover_open: bool, travelling: bool) -> bool:
-        if self.threshold <= 0.0 or not cover_open:
+    def update(
+        self,
+        observation: Observation,
+        *,
+        cover_open: bool,
+        travelling: bool,
+        judge: bool = True,
+    ) -> bool:
+        if self.threshold <= 0.0 or not cover_open or travelling:
             self.obstructed = False
             self.clear_since = None
             self._differs_since = None
             return self.obstructed
-        if travelling or observation.obstruction is None:
+        if not judge or observation.obstruction is None:
             self.clear_since = None
             self._differs_since = None
             return self.obstructed

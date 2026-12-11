@@ -1,6 +1,6 @@
 FROM ghcr.io/home-assistant/base:latest
 
-ARG BUILD_VERSION=1.2.16
+ARG BUILD_VERSION=1.2.17
 ARG BUILD_ARCH=aarch64
 
 LABEL \

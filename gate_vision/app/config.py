@@ -25,11 +25,11 @@ class Settings:
     # `obstructed` is reported when this share of the corridor does not match
     # an open, empty one. 0 disables the check.
     obstruction_threshold: float = 0.20
-    # UniFi Protect smart-detection sensors for the gate zone, shown on the web
-    # UI. Empty disables one.
-    person_entity: str = "binary_sensor.garage_person_detected"
-    vehicle_entity: str = "binary_sensor.garage_vehicle_detected"
-    animal_entity: str = "binary_sensor.garage_animal_detected"
+    # The web UI shows every binary_sensor/event entity on the camera's device.
+    # These add entities from elsewhere; empty adds nothing.
+    person_entity: str | None = ""
+    vehicle_entity: str | None = ""
+    animal_entity: str | None = ""
     # Corridor corners as "x,y" pairs in 1280x720 camera coordinates: the gate
     # travel corridor, ordered top-left, top-right, bottom-right, bottom-left.
     gate_polygon: str = "326.3,296.7 616.7,391.3 611.2,502.4 320.8,407.8"

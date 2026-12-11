@@ -120,17 +120,54 @@ h2 {
   font-size: 1rem;
 }
 
-.detections small {
-  display: block;
-  margin-top: 6px;
-  color: #6f8279;
-  font-size: 0.72rem;
-  overflow-wrap: anywhere;
+.table-wrap {
+  margin: 10px 0 18px;
+  overflow-x: auto;
+  border: 1px solid #26352e;
+  border-radius: 14px;
 }
 
-.detections article.detected {
-  border-color: #b5842d;
+.detections {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.detections th,
+.detections td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #1d2a24;
+  text-align: left;
+  vertical-align: top;
+}
+
+.detections th {
+  color: #91a49b;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.detections .raw-state {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.detections pre {
+  margin: 0;
+  max-width: 420px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.74rem;
+  color: #b9c8c0;
+}
+
+.detections tr.detected td {
   background: #2a2213;
+}
+
+.detections tr.detected .raw-state {
+  color: #f2c066;
 }
 
 .controls {

@@ -70,10 +70,11 @@ state with
 
 ## Obstruction
 
-`obstructed` is `true` when the cover is open and something has stood in the
-gate corridor for 3 seconds: a car parked in or in front of the gateway, a
-person, or the leaf stopped part-way through closing. It returns to `false`
-after 3 clear seconds. While it is `true`:
+`obstructed` is `true` when the gate is open and something has stood in the
+gate corridor for 3 seconds: a car parked in or in front of the gateway, or a
+person. It returns to `false` after 3 clear seconds, and at once on any
+closed reading or any gate travel. Only frames that read the gate as OPEN are
+judged. While it is `true`:
 
 - a close command from Home Assistant, HomeKit or the web UI is refused with
   result `OBSTRUCTED` and no pulse is sent. Open commands are unaffected. The

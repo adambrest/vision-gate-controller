@@ -60,11 +60,10 @@ class Runtime:
         )
         self._partial_since: datetime | None = None
         self.obstruction = Obstruction(threshold=settings.obstruction_threshold)
-        self.detections = ProtectDetections({
-            "person": settings.person_entity,
-            "vehicle": settings.vehicle_entity,
-            "animal": settings.animal_entity,
-        })
+        self.detections = ProtectDetections(
+            settings.camera_entity,
+            [settings.person_entity, settings.vehicle_entity, settings.animal_entity],
+        )
         self.availability = Availability(settings.camera_unavailable_after_seconds)
         self.latest_frame: np.ndarray | None = None
         self.latest_region: np.ndarray | None = None
@@ -185,11 +184,17 @@ class Runtime:
     def track_obstruction(self) -> None:
         """Once per camera frame, after `track_travel`."""
         controller = self.controller
+        latest = self.latest_observation
+        # Any sign the gate is closed ends an obstruction at once: the last
+        # completed endpoint can still say OPEN for a while after the gate
+        # has closed, and a closed leaf fills the corridor.
+        closed_seen = GatePosition.CLOSED in (latest.position, latest.near, self.confirmed_state)
         self.obstruction.update(
-            self.latest_observation,
-            cover_open=self._last_cover_endpoint is GatePosition.OPEN,
+            latest,
+            cover_open=self._last_cover_endpoint is GatePosition.OPEN and not closed_seen,
             travelling=(controller is not None and controller.active)
             or self.observed_travel.target is not None,
+            judge=latest.position is GatePosition.OPEN,
         )
 
     def update_availability(self) -> bool:
@@ -254,7 +259,7 @@ class Runtime:
                 if self.latest_observation.obstruction is not None
                 else None
             ),
-            # UniFi Protect detections in the gate zone; web UI only for now.
+            # Raw UniFi Protect detection entities of the camera; web UI only.
             "detections": self.detections.payload(),
             "fault": fault_reason is not None,
             "fault_reason": fault_reason,
@@ -422,7 +427,7 @@ async def run() -> None:
     camera_task = asyncio.create_task(runtime.camera_loop(), name="gate-camera-worker")
     web_task = web_server_task(runtime)
     detections_task = asyncio.create_task(
-        runtime.detections.run(home_assistant.entity_state), name="gate-protect-detections"
+        runtime.detections.run(home_assistant.device_entities, home_assistant.entity_raw), name="gate-protect-detections"
     )
     tasks = [camera_task, web_task, detections_task]
     try:
