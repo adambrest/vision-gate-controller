@@ -174,9 +174,9 @@ class ProtectDetections:
     (`gate_open`, and the gate cover's history at startup): this is for
     obstructions, and a closed gate cannot be obstructed.
 
-    `present()` also feeds `obstructed`: Protect makes these AI detections
-    only inside the camera's Detection Zone, which is drawn over the gate, so
-    a detection that is on means a person, vehicle or animal is in that zone.
+    `present()` also helps `obstructed`: these sensors say an object is
+    somewhere in the camera's view, not where, so they only count with a
+    change in the obstruction zone (`app.zone`).
     """
 
     def __init__(

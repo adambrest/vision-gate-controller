@@ -74,18 +74,25 @@ state with
 
 ## Obstruction
 
-`obstructed` is `true` when the gate is open and either:
+`obstructed` is `true` when the gate is open and something is in the
+**obstruction zone**: the ground in front of the gate, the gateway and the
+paving beyond it, cut at the sidewalk/road line (`obstruction_zone`, drawn in
+pink on the web UI's camera frame). The camera decides where things are;
+UniFi Protect's person, vehicle and animal sensors cover the whole picture
+and cannot.
 
-- UniFi Protect detects a person, vehicle or animal right now. Protect makes
-  those detections only inside the camera's Detection Zone, which is drawn
-  over the gate, so this sets `obstructed` at once; or
-- something has stood in the gate corridor for 3 seconds that the camera
-  comparison sees, such as a bin or a car Protect missed. Only frames that
-  read the gate as OPEN are judged.
+- Part of the zone unlike any learned empty picture of it, covering at least
+  `obstruction_threshold` of the zone (default 0.02, about a person) for 3
+  seconds: `obstruction_cause` is `zone`. Only frames that read the gate as
+  OPEN are judged, so a gate stopped part-way is a fault, not an obstruction.
+- While Protect detects a person, vehicle or animal, half that is enough and
+  there is no wait: `obstruction_cause` is `person`, `vehicle` or `animal`.
+  A Protect detection with nothing changed in the zone (someone on the road)
+  does not count.
 
-`obstruction_cause` is `person`, `vehicle`, `animal` or `corridor`. It returns
-to `false` once Protect's detection has ended and the corridor has looked
-clear for 3 seconds, and at once on any closed reading or any gate travel.
+It returns to `false` once the zone has matched an empty picture for 3
+seconds, and at once on any closed reading or any gate travel, whatever
+closed the gate.
 While it is `true`:
 
 - a close command from Home Assistant, HomeKit or the web UI is refused with
@@ -93,7 +100,7 @@ While it is `true`:
   web UI's manual relay pulse is the override and still works;
 - the Home app shows the gate with an obstruction error.
 
-`corridor_clear_since` is the time the open gate's corridor was last judged
+`corridor_clear_since` is the time the open gate's zone was last judged
 clear and still, or `null` while it is obstructed, something moves in it, the
 gate travels or is not open. It changes only on those events, so an automation
 can wait for "clear for 5 minutes" without a per-second attribute.
@@ -137,24 +144,41 @@ actions:
 The app still refuses the close if something enters the corridor in the
 second between the check and the command.
 
-The measure is the share of corridor columns that agree with every open
-reference less than 0.40 (`obstruction` on the web UI, 0 to 1), compared with
-`obstruction_threshold` (default 0.20; 0 disables). The overall open/closed
-similarity cannot do this job: it reads OPEN with a car in the gateway.
+### How the zone is judged
 
-| frames | share of corridor covered |
+The zone is compared, in 8-pixel blocks at 640x360, with pictures of it
+empty. A block differs when its edges or its brightness (after the
+frame-wide brightness change is taken out) do not match; it must differ in
+two of the last three frames, so leaves in the wind do not count. The
+measure (`obstruction` on the web UI) is the largest connected patch of
+differing blocks, as a share of the zone's 354 blocks. Each frame is lined
+up with the picture first, so camera shake of a few pixels is ignored.
+
+The empty pictures are learned from the live camera, while the gate is open
+and still, the zone matches and Protect detects nothing: slowly, so evening
+light is followed, and as a new picture every 30 minutes, so day, dusk, IR
+and night each keep their own. When the whole picture changes at once (the
+IR switching on) while the zone was clear, the new look is learned at once.
+Up to 32 learned pictures are kept in `/data`, across restarts; changing
+`obstruction_zone` discards them.
+
+On the reference images, with simulated sensor noise:
+
+| case | measure |
 | --- | --- |
-| Open references (3) | 0.00 |
-| Car in or in front of the gateway (11, day, dusk, night) | 0.25 to 0.80 |
-| One or two people in the gateway (4) | 0.04 to 0.32 |
+| Empty, noise, 15% brighter, 2 to 6 px shake | 0.000 |
+| Person-sized box in the zone | 0.025 to 0.051 |
+| Car-sized box in the zone | 0.18 to 0.20 |
+| Car-sized box on the road outside the zone | 0.000 |
+| Empty, but in light never learned (e.g. IR against day) | 0.69 to 0.89 |
 
-Not measured: an empty corridor in light the open references do not cover
-(rain, low sun). Each open reference held out and scored against the other
-two gives 0.00, 0.10 and 0.29, so new light can read as an obstruction. That
-error refuses a close and leaves the overnight close undone; it does not close
-on a car. Use the manual relay pulse to close anyway. A person is often too
-small to count. The gate's own safety beam remains the protection against
-closing on something.
+The last row is the important limit: a look of the empty zone it has never
+learned reads as obstructed. That fails safe (a close is refused and the
+overnight close is skipped), but on first install nothing is learned yet. With
+the gate open and the zone empty, press **Zone is empty: learn it** on the web
+UI once, by day and once at night, and it learns from there. Not measured:
+real people and cars on the live camera, rain, headlights. The gate's own
+safety beam remains the protection against closing on something.
 
 ## Availability
 

@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.zone import DEFAULT_ZONE, parse_zone
+
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -22,9 +24,14 @@ class Settings:
     # OPEN needs the columns beside the parked leaf to match an open gate this
     # well. 0 disables the check.
     open_clearance_minimum: float = 0.50
-    # `obstructed` is reported when this share of the corridor does not match
-    # an open, empty one. 0 disables the check.
-    obstruction_threshold: float = 0.20
+    # `obstructed` is reported when the largest patch of the obstruction zone
+    # that matches none of its learned empty pictures covers this share of it
+    # (half that while UniFi Protect detects something). 0 disables the check.
+    obstruction_threshold: float = 0.02
+    # The obstruction zone: "x,y" points in 1280x720 camera coordinates, the
+    # ground in front of the gate, the gateway and the paving beyond, cut at
+    # the sidewalk/road line.
+    obstruction_zone: str = DEFAULT_ZONE
     # The web UI finds the camera's UniFi Protect person/vehicle/animal
     # "detected" sensors on its device. Set these only to use other entities.
     person_entity: str | None = ""
@@ -43,6 +50,9 @@ class Settings:
         # Existing installs retain the old default in Supervisor options.
         if values.get("endpoint_travel_tolerance") == 0.08:
             values["endpoint_travel_tolerance"] = 0.10
+        # 0.20 was the default of the old corridor measure, which this replaced.
+        if values.get("obstruction_threshold") == 0.2:
+            values["obstruction_threshold"] = 0.02
         settings = cls(**{key: value for key, value in values.items() if key in cls.__annotations__})
         settings.validate()
         return settings
@@ -63,6 +73,7 @@ class Settings:
 
     def validate(self) -> None:
         self.polygon_points()
+        parse_zone(self.obstruction_zone)
         if self.confirmation_required > self.confirmation_window:
             raise ValueError("confirmation_required cannot exceed confirmation_window")
         if self.moving_interval_seconds > self.snapshot_interval_seconds:

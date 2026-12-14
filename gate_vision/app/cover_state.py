@@ -176,41 +176,35 @@ class ObservedTravel:
 
 @dataclass(slots=True)
 class Obstruction:
-    """Whether something is standing in the gate corridor.
+    """Whether something is in the obstruction zone in front of the open gate.
 
-    True when the gate is open and at least `threshold` of the corridor has
-    not looked like an open, empty one for `settle_seconds`: a car parked in
-    or in front of the gateway, or a person. It clears the same way, so one
-    odd frame changes nothing.
+    `share` is the zone's largest patch that matches none of its learned
+    empty pictures (`app.zone`), as a share of the zone; None while there is
+    nothing to compare with. It is the only source of where something is:
+    UniFi Protect's detections cover the whole camera, so they cannot say.
 
-    Two signals, either one enough:
+    - `share` at least `threshold` for `settle_seconds`: obstructed ("zone").
+      It clears the same way, so one odd frame changes nothing. Judged only
+      on frames where the camera reads the gate itself as OPEN (`judge`):
+      the leaf of a gate stopped part-way stands in the zone, and that is a
+      fault, not an obstruction. Other frames hold the value.
+    - while Protect detects a person, vehicle or animal (`protect`), half of
+      `threshold` is enough and there is no settle time: Protect confirms
+      there is an object, the zone says it is in front of the gate.
 
-    - `protect`: the UniFi Protect detections (person, vehicle, animal) on
-      right now. Protect makes those only inside the camera's Detection Zone,
-      drawn over the gate, so one being on means that object is in the zone.
-      It sets `obstructed` at once, with no settle time, and holds it while on.
-    - the corridor comparison (`observation.obstruction`), for what Protect
-      does not classify: a bin, a box, a car Protect missed. It must hold for
-      `settle_seconds`, and is judged only on frames where the camera reads
-      the gate itself as OPEN (`judge`); other frames hold the value.
-
-    Once Protect's detection ends, `obstructed` clears like the corridor one:
-    after the corridor has looked clear for `settle_seconds`. `cause` names
-    what set it: a Protect kind, or "corridor".
-
-    It is never true unless the gate is open. A closed gate fills the
-    corridor, so `cover_open` false (any closed reading, or no open endpoint)
-    or travel clears it at once. A `threshold` of 0 disables the check,
-    Protect included.
+    It is never true unless the gate is open. `cover_open` false (any closed
+    reading, or no open endpoint) or travel clears it at once, whatever
+    closed the gate. With no `share` the value is held. A `threshold` of 0
+    disables the check. `cause` names what set it: Protect's kinds, or "zone".
 
     While true, the controller refuses close commands, and Home Assistant's
     HomeKit bridge shows the gate with an obstruction error.
     """
 
-    threshold: float = 0.20
+    threshold: float = 0.02
     settle_seconds: float = 3.0
     obstructed: bool = False
-    # When the open, still corridor was last judged clear; None while it is
+    # When the open, still zone was last judged clear; None while it is
     # obstructed, travelling, not open or unjudged. Changes only on those
     # events, so an automation can wait for "clear for 5 minutes" without a
     # per-second attribute.
@@ -224,8 +218,9 @@ class Obstruction:
         *,
         cover_open: bool,
         travelling: bool,
-        judge: bool = True,
+        share: float | None,
         protect: tuple[str, ...] = (),
+        judge: bool = True,
     ) -> bool:
         if self.threshold <= 0.0 or not cover_open or travelling:
             self.obstructed = False
@@ -233,26 +228,31 @@ class Obstruction:
             self.clear_since = None
             self._differs_since = None
             return self.obstructed
-        if protect:
+        if share is None:
+            self.clear_since = None
+            self._differs_since = None
+            return self.obstructed
+        if protect and share >= self.threshold / 2:
             self.obstructed = True
             self.cause = ", ".join(protect)
             self.clear_since = None
             self._differs_since = None
             return self.obstructed
-        if not judge or observation.obstruction is None:
+        if not judge:
             self.clear_since = None
             self._differs_since = None
             return self.obstructed
-        if (observation.obstruction >= self.threshold) is self.obstructed:
+        if (share >= self.threshold) is self.obstructed:
             self._differs_since = None
         elif self._differs_since is None:
             self._differs_since = observation.timestamp
         elif (observation.timestamp - self._differs_since).total_seconds() >= self.settle_seconds:
             self.obstructed = not self.obstructed
-            self.cause = "corridor" if self.obstructed else None
+            self.cause = "zone" if self.obstructed else None
             self._differs_since = None
-        if self.obstructed or observation.is_moving:
-            # Motion in the corridor is activity even when nothing stops in it.
+        if self.obstructed or observation.is_moving or share >= self.threshold / 2:
+            # Motion, or something in the zone not yet settled, is activity
+            # even when nothing stops there.
             self.clear_since = None
         elif self.clear_since is None:
             self.clear_since = observation.timestamp

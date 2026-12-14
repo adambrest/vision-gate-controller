@@ -15,6 +15,7 @@ const elements = {
   message: document.querySelector("#message"),
   buttons: [...document.querySelectorAll("button[data-target]")],
   pulse: document.querySelector("#pulse-button"),
+  zoneLearn: document.querySelector("#zone-learn-button"),
 };
 
 let lastFrameTime = null;
@@ -149,16 +150,17 @@ function render(status) {
     status.travel === null || status.travel === undefined
       ? "Unknown"
       : `${Math.round(status.travel * 100)}% open`;
+  const learned = `${status.zone_learned ?? 0} learned empty pictures`;
+  const changed = (value) => `${(value * 100).toFixed(1)}% of the zone unlike empty`;
   elements.obstruction.textContent =
     status.obstruction === null || status.obstruction === undefined
-      ? "Unknown"
+      ? `Not watched (gate not open) · ${learned}`
       : status.obstructed
-        ? status.obstruction_cause && status.obstruction_cause !== "corridor"
-          ? `Obstructed: ${status.obstruction_cause} in the Protect zone`
-          : `Obstructed (${Math.round(status.obstruction * 100)}% covered)`
-        : status.cover_state === "open" && status.vision_state === "OPEN"
-          ? `Clear (${Math.round(status.obstruction * 100)}% covered)`
-          : "Not judged (gate not open)";
+        ? status.obstruction_cause && status.obstruction_cause !== "zone"
+          ? `Obstructed: ${status.obstruction_cause} (UniFi Protect) · ${changed(status.obstruction)}`
+          : `Obstructed · ${changed(status.obstruction)} · ${learned}`
+        : `Clear · ${changed(status.obstruction)} · ${learned}`;
+  elements.zoneLearn.disabled = status.obstruction === null || status.obstruction === undefined;
   elements.fault.textContent = status.fault ? status.fault_reason || "Fault" : "None";
   setControlsDisabled(!available || busy);
   // The override stays live whenever the gate is not already moving.
@@ -221,6 +223,22 @@ for (const button of elements.buttons) {
   button.addEventListener("click", () => requestGate(button.dataset.target));
 }
 elements.pulse.addEventListener("click", sendPulse);
+
+async function learnZone() {
+  if (!window.confirm("Only if nothing is in the pink zone right now: learn this as the empty zone?")) return;
+  elements.zoneLearn.disabled = true;
+  try {
+    const response = await fetch(endpoint("api/zone/learn"), { method: "POST" });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail || `Learning failed (${response.status})`);
+    elements.message.textContent = `Empty zone learned (${body.zone_learned} learned pictures)`;
+  } catch (error) {
+    elements.message.textContent = error.message;
+  } finally {
+    await refresh();
+  }
+}
+elements.zoneLearn.addEventListener("click", learnZone);
 
 refresh();
 window.setInterval(refresh, 250);

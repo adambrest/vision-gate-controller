@@ -33,12 +33,15 @@ from app.models import (
 )
 from app.mqtt_cover import MqttCover
 from app.protect import ProtectDetections
-from app.vision import ReferenceClassifier, RollingVision, set_gate_polygon
+from app.vision import IMAGE_EXTENSIONS, ReferenceClassifier, RollingVision, set_gate_polygon
+from app.zone import LIGHTING_SHARE, ObstructionZone, ZoneReading, parse_zone
 
 
 LOGGER = logging.getLogger(__name__)
 # A still partial reading must hold this long before it is reported as a fault.
 PARTIAL_FAULT_SECONDS = 10.0
+# Learned empty pictures of the obstruction zone survive restarts here.
+ZONE_STORE = Path("/data/obstruction_zone.npz")
 
 
 class Runtime:
@@ -67,6 +70,13 @@ class Runtime:
         )
         self._partial_since: datetime | None = None
         self.obstruction = Obstruction(threshold=settings.obstruction_threshold)
+        self.zone = ObstructionZone(
+            parse_zone(settings.obstruction_zone),
+            store=ZONE_STORE if ZONE_STORE.parent.is_dir() else None,
+        )
+        # The zone measured on the latest frame; None while the gate is not open.
+        self.zone_reading: ZoneReading | None = None
+        self._zone_was_clear = False
         self.detections = ProtectDetections(
             settings.camera_entity,
             {
@@ -101,6 +111,32 @@ class Runtime:
     def start_request(self, target: GateTarget, *, source: str, detail: str | None = None) -> None:
         assert self.controller is not None
         self._track(self.controller.request_state(target, source=source, detail=detail))
+
+    def seed_zone(self, reference_root: Path) -> None:
+        """Start the obstruction zone from the open references, plus what it learned."""
+        frames = [
+            frame
+            for path in sorted((reference_root / "open").glob("*"))
+            if path.suffix.lower() in IMAGE_EXTENSIONS
+            and (frame := cv2.imread(str(path))) is not None
+        ]
+        self.zone.seed(frames)
+        LOGGER.info(
+            "Obstruction zone: %d blocks, %d reference and %d learned empty pictures",
+            self.zone.block_count,
+            len(frames),
+            self.zone.learned_count(),
+        )
+
+    def learn_zone_now(self) -> str | None:
+        """Take the zone as it looks now as empty. Returns why not, if refused."""
+        if self.zone_reading is None:
+            return "The zone is only watched while the gate is open and still"
+        if self.latest_observation.is_moving:
+            return "Something is moving; try again when it is still"
+        self.zone.add(None, self.latest_observation.timestamp)
+        LOGGER.info("Obstruction zone: current look learned as empty from the web UI")
+        return None
 
     def start_manual_pulse(self, *, source: str, detail: str | None = None) -> None:
         assert self.controller is not None
@@ -206,14 +242,42 @@ class Runtime:
         # completed endpoint can still say OPEN for a while after the gate
         # has closed, and a closed leaf fills the corridor.
         closed_seen = GatePosition.CLOSED in (latest.position, latest.near, self.confirmed_state)
+        cover_open = self._last_cover_endpoint is GatePosition.OPEN and not closed_seen
+        travelling = (
+            controller is not None and controller.active
+        ) or self.observed_travel.target is not None
+        reading = self.zone_reading if cover_open and not travelling else None
+        present = self.detections.present()
         self.obstruction.update(
             latest,
-            cover_open=self._last_cover_endpoint is GatePosition.OPEN and not closed_seen,
-            travelling=(controller is not None and controller.active)
-            or self.observed_travel.target is not None,
+            cover_open=cover_open,
+            travelling=travelling,
+            share=reading.share if reading is not None else None,
+            protect=present,
             judge=latest.position is GatePosition.OPEN,
-            protect=self.detections.present(),
         )
+        self._learn_zone(reading, present)
+
+    def _learn_zone(self, reading: ZoneReading | None, present: tuple[str, ...]) -> None:
+        """Keep the zone's empty pictures current, only while nothing is around."""
+        latest = self.latest_observation
+        if reading is None or not self.zone.ready or latest.position is not GatePosition.OPEN:
+            self._zone_was_clear = False
+            return
+        quiet = not present and not self.obstruction.obstructed
+        if quiet and self._zone_was_clear and reading.lighting >= LIGHTING_SHARE:
+            # The whole picture changed at once while the zone was clear: the
+            # light, not an object. Its new look is the empty zone.
+            LOGGER.info(
+                "Obstruction zone: light changed across %.0f%% of the picture; new empty look learned",
+                reading.lighting * 100,
+            )
+            self.zone.add(None, latest.timestamp)
+            self._zone_was_clear = True
+            return
+        if quiet and not latest.is_moving and reading.share < self.obstruction.threshold / 2:
+            self.zone.learn(reading, latest.timestamp)
+        self._zone_was_clear = quiet and reading.share < self.obstruction.threshold
 
     def update_availability(self) -> bool:
         """Availability is tracked apart from gate position and only here."""
@@ -281,19 +345,19 @@ class Runtime:
                 else None
             ),
             "obstructed": self.obstruction.obstructed,
-            # What set `obstructed`: "person", "vehicle", "animal" (UniFi
-            # Protect, in its Detection Zone), "corridor", or null.
+            # What set `obstructed`: "zone", or "person"/"vehicle"/"animal"
+            # (UniFi Protect, with change in the zone), or null.
             "obstruction_cause": self.obstruction.cause,
             "corridor_clear_since": (
                 self.obstruction.clear_since.isoformat()
                 if self.obstruction.clear_since is not None
                 else None
             ),
+            # Largest patch of the obstruction zone matching no empty picture.
             "obstruction": (
-                round(self.latest_observation.obstruction, 4)
-                if self.latest_observation.obstruction is not None
-                else None
+                round(self.zone_reading.share, 4) if self.zone_reading is not None else None
             ),
+            "zone_learned": self.zone.learned_count(),
             # Raw UniFi Protect detection entities of the camera; web UI only.
             "detections": self.detections.payload(),
             "fault": fault_reason is not None,
@@ -343,6 +407,11 @@ class Runtime:
                     sample_interval_seconds=sample_interval,
                     timestamp=timestamp,
                 )
+                if self._last_cover_endpoint is GatePosition.OPEN and self.zone.ready:
+                    self.zone_reading = await asyncio.to_thread(self.zone.measure, frame)
+                else:
+                    self.zone_reading = None
+                    self.zone.pause()
                 snapshot = await self.vision.add(observation)
                 self.latest_frame = frame
                 self.latest_region = region
@@ -437,6 +506,7 @@ async def run() -> None:
         script_probe=home_assistant.script_last_triggered,
     )
     runtime = Runtime(settings, camera, classifier, vision, journal)
+    runtime.seed_zone(Path("/app/references"))
     runtime.protect_client = home_assistant
     mqtt = MqttCover(runtime.status_payload)
     controller = GateController(

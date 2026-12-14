@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from app.journal import describe_source
 from app.models import GateTarget
 from app.protect import DetectionUnavailable
-from app.vision import GATE_POLYGON, REFERENCE_RESOLUTION
+from app import vision
+from app.vision import REFERENCE_RESOLUTION
 
 
 LOGGER = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ def create_web_app(runtime: Any) -> FastAPI:
 
     @app.get("/api/frame")
     async def frame() -> Response:
-        return _jpeg(_with_polygon(runtime.latest_frame))
+        return _jpeg(_with_polygon(runtime.latest_frame, runtime.zone.points))
 
     @app.get("/api/region")
     async def region() -> Response:
@@ -95,6 +96,16 @@ def create_web_app(runtime: Any) -> FastAPI:
         # FileResponse answers byte-range requests, which Safari needs to play MP4.
         return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
+    @app.post("/api/zone/learn")
+    async def learn_zone(http: Request) -> dict[str, Any]:
+        """The person looking at the camera says the obstruction zone is empty."""
+        user = ingress_user(http)
+        reason = runtime.learn_zone_now()
+        if reason is not None:
+            raise _refuse("Learn empty zone", user, reason)
+        LOGGER.info("Obstruction zone learned as empty by %s", describe_source("web_ui", user))
+        return {"learned": True, "zone_learned": runtime.zone.learned_count()}
+
     @app.post("/api/pulse", status_code=202)
     async def pulse(http: Request) -> dict[str, bool]:
         """Deliberate override: one relay pulse, no target, no verification."""
@@ -123,7 +134,7 @@ def _jpeg(image: Any) -> Response:
     )
 
 
-def _with_polygon(image: Any) -> Any:
+def _with_polygon(image: Any, zone: list[tuple[float, float]] | None = None) -> Any:
     if image is None:
         return None
     annotated = image.copy()
@@ -131,10 +142,13 @@ def _with_polygon(image: Any) -> Any:
     scale_x = width / REFERENCE_RESOLUTION[0]
     scale_y = height / REFERENCE_RESOLUTION[1]
     points = np.asarray(
-        [[round(x * scale_x), round(y * scale_y)] for x, y in GATE_POLYGON],
+        [[round(x * scale_x), round(y * scale_y)] for x, y in vision.GATE_POLYGON],
         dtype=np.int32,
     )
     cv2.fillPoly(annotated, [points], (34, 94, 76))
     cv2.addWeighted(annotated, 0.18, image, 0.82, 0, annotated)
     cv2.polylines(annotated, [points], True, (165, 235, 188), 3, cv2.LINE_AA)
+    if zone:
+        outline = np.asarray([[round(x * scale_x), round(y * scale_y)] for x, y in zone], dtype=np.int32)
+        cv2.polylines(annotated, [outline], True, (255, 0, 255), 2, cv2.LINE_AA)
     return annotated

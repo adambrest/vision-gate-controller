@@ -1,5 +1,5 @@
 name: "Vision Gate Controller"
-version: "1.2.21"
+version: "1.2.22"
 slug: "gate_vision"
 description: "Personal camera-verified gate controller for my Home Assistant Yellow"
 url: "https://github.com/adambrest/vision-gate-controller/tree/main/gate_vision"
@@ -27,7 +27,8 @@ options:
   endpoint_travel_veto: false
   endpoint_travel_corroboration: true
   open_clearance_minimum: 0.5
-  obstruction_threshold: 0.2
+  obstruction_threshold: 0.02
+  obstruction_zone: "212,356 216,432 448,588 484,578 566,512 618,424 676,372 418,260 302,288"
   person_entity: ""
   vehicle_entity: ""
   animal_entity: ""
@@ -45,6 +46,7 @@ schema:
   endpoint_travel_corroboration: bool
   open_clearance_minimum: float
   obstruction_threshold: float
+  obstruction_zone: str
   person_entity: "str?"
   vehicle_entity: "str?"
   animal_entity: "str?"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+import numpy as np
 import pytest
 
 from app.cover_state import (
@@ -26,6 +27,7 @@ from app.models import (
     VisionState,
 )
 from app.vision import RollingVision
+from app.zone import ZoneReading
 
 
 HA_COVER_STATES = {"open", "closed", "opening", "closing", "unknown"}
@@ -326,6 +328,11 @@ def build_runtime(harness: Harness, clock: Clock) -> Runtime:
 
 def sync(runtime: Runtime, harness: Harness) -> dict:
     runtime.latest_observation = harness.latest
+    # Tests give the obstruction zone's share on the observation.
+    share = harness.latest.obstruction
+    runtime.zone_reading = (
+        None if share is None else ZoneReading(share, 0.0, 0, np.zeros(0, dtype=bool))
+    )
     runtime.confirmed_state = harness.confirmed
     runtime.confirmation_current = harness.confirmation_current
     runtime.update_availability()
@@ -582,6 +589,12 @@ async def test_cover_reports_the_camera_endpoint_when_a_command_is_contradicted(
     assert sync(runtime, harness)["cover_state"] == "closed"
 
 
+def update(obstruction: Obstruction, observation: Observation, **kwargs) -> bool:
+    """`Obstruction.update` with the zone share the test put on the observation."""
+    kwargs.setdefault("share", observation.obstruction)
+    return obstruction.update(observation, **kwargs)
+
+
 def corridor(share: float | None, seconds: float, *, moving: bool = False) -> Observation:
     return Observation(
         GatePosition.OPEN,
@@ -594,49 +607,49 @@ def corridor(share: float | None, seconds: float, *, moving: bool = False) -> Ob
 
 def test_a_car_in_the_corridor_is_an_obstruction_after_three_seconds() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
-    assert not obstruction.update(corridor(0.0, 0), cover_open=True, travelling=False)
-    assert not obstruction.update(corridor(0.5, 1), cover_open=True, travelling=False)
-    assert not obstruction.update(corridor(0.5, 3), cover_open=True, travelling=False)
-    assert obstruction.update(corridor(0.5, 4), cover_open=True, travelling=False)
+    assert not update(obstruction, corridor(0.0, 0), cover_open=True, travelling=False)
+    assert not update(obstruction, corridor(0.5, 1), cover_open=True, travelling=False)
+    assert not update(obstruction, corridor(0.5, 3), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.5, 4), cover_open=True, travelling=False)
     # It clears the same way once the corridor is empty again.
-    assert obstruction.update(corridor(0.0, 5), cover_open=True, travelling=False)
-    assert obstruction.update(corridor(0.0, 7), cover_open=True, travelling=False)
-    assert not obstruction.update(corridor(0.0, 8), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.0, 5), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.0, 7), cover_open=True, travelling=False)
+    assert not update(obstruction, corridor(0.0, 8), cover_open=True, travelling=False)
 
 
 def test_one_odd_frame_does_not_change_the_obstruction() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
-    obstruction.update(corridor(0.5, 0), cover_open=True, travelling=False)
-    obstruction.update(corridor(0.0, 1), cover_open=True, travelling=False)
-    obstruction.update(corridor(0.5, 2), cover_open=True, travelling=False)
-    assert not obstruction.update(corridor(0.5, 4), cover_open=True, travelling=False)
-    assert obstruction.update(corridor(0.5, 5), cover_open=True, travelling=False)
+    update(obstruction, corridor(0.5, 0), cover_open=True, travelling=False)
+    update(obstruction, corridor(0.0, 1), cover_open=True, travelling=False)
+    update(obstruction, corridor(0.5, 2), cover_open=True, travelling=False)
+    assert not update(obstruction, corridor(0.5, 4), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.5, 5), cover_open=True, travelling=False)
 
 
 def test_only_an_open_cover_is_judged() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
-    obstruction.update(corridor(0.9, 0), cover_open=True, travelling=False)
-    assert obstruction.update(corridor(0.9, 3), cover_open=True, travelling=False)
-    assert not obstruction.update(corridor(0.9, 4), cover_open=False, travelling=False)
+    update(obstruction, corridor(0.9, 0), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.9, 3), cover_open=True, travelling=False)
+    assert not update(obstruction, corridor(0.9, 4), cover_open=False, travelling=False)
     for second in range(5, 12):
-        assert not obstruction.update(corridor(0.9, second), cover_open=False, travelling=False)
+        assert not update(obstruction, corridor(0.9, second), cover_open=False, travelling=False)
 
 
 def test_the_travelling_leaf_is_not_an_obstruction() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
     for second in range(0, 20):
-        assert not obstruction.update(
+        assert not update(obstruction, 
             corridor(0.9, second, moving=True), cover_open=True, travelling=True
         )
     # Travel over and the corridor still covered: the leaf stopped part-way.
-    assert not obstruction.update(corridor(0.9, 20), cover_open=True, travelling=False)
-    assert obstruction.update(corridor(0.9, 23), cover_open=True, travelling=False)
+    assert not update(obstruction, corridor(0.9, 20), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.9, 23), cover_open=True, travelling=False)
 
 
 def test_a_zero_threshold_disables_the_obstruction_check() -> None:
     obstruction = Obstruction(threshold=0.0)
     for second in range(0, 10):
-        assert not obstruction.update(corridor(1.0, second), cover_open=True, travelling=False)
+        assert not update(obstruction, corridor(1.0, second), cover_open=True, travelling=False)
 
 
 @pytest.mark.asyncio
@@ -708,42 +721,42 @@ async def test_a_non_open_reading_never_makes_the_corridor_obstructed() -> None:
 def test_travel_clears_an_obstruction_at_once() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
     for second in range(0, 5):
-        obstruction.update(corridor(0.6, second), cover_open=True, travelling=False)
+        update(obstruction, corridor(0.6, second), cover_open=True, travelling=False)
     assert obstruction.obstructed
-    assert not obstruction.update(corridor(0.9, 5, moving=True), cover_open=True, travelling=True)
+    assert not update(obstruction, corridor(0.9, 5, moving=True), cover_open=True, travelling=True)
 
 
 def test_clear_since_marks_when_the_open_corridor_became_clear_and_still() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
     start = corridor(0.0, 0).timestamp
-    obstruction.update(corridor(0.0, 0), cover_open=True, travelling=False)
-    obstruction.update(corridor(0.0, 60), cover_open=True, travelling=False)
+    update(obstruction, corridor(0.0, 0), cover_open=True, travelling=False)
+    update(obstruction, corridor(0.0, 60), cover_open=True, travelling=False)
     assert obstruction.clear_since == start
     # A car driving straight through never obstructs, but it is activity.
-    obstruction.update(corridor(0.5, 61, moving=True), cover_open=True, travelling=False)
+    update(obstruction, corridor(0.5, 61, moving=True), cover_open=True, travelling=False)
     assert obstruction.clear_since is None
-    obstruction.update(corridor(0.0, 62), cover_open=True, travelling=False)
+    update(obstruction, corridor(0.0, 62), cover_open=True, travelling=False)
     assert obstruction.clear_since == start + timedelta(seconds=62)
     # A parked car: unset once it counts as an obstruction, and only reset
     # once the corridor has been judged clear again.
     for second in range(63, 67):
-        obstruction.update(corridor(0.6, second), cover_open=True, travelling=False)
+        update(obstruction, corridor(0.6, second), cover_open=True, travelling=False)
     assert obstruction.obstructed and obstruction.clear_since is None
     for second in range(67, 71):
-        obstruction.update(corridor(0.0, second), cover_open=True, travelling=False)
+        update(obstruction, corridor(0.0, second), cover_open=True, travelling=False)
     assert not obstruction.obstructed
     assert obstruction.clear_since == start + timedelta(seconds=70)
 
 
 def test_clear_since_is_unset_unless_the_cover_is_open_and_still() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
-    obstruction.update(corridor(0.0, 0), cover_open=False, travelling=False)
+    update(obstruction, corridor(0.0, 0), cover_open=False, travelling=False)
     assert obstruction.clear_since is None
-    obstruction.update(corridor(0.0, 1), cover_open=True, travelling=True)
+    update(obstruction, corridor(0.0, 1), cover_open=True, travelling=True)
     assert obstruction.clear_since is None
-    obstruction.update(corridor(0.0, 2), cover_open=True, travelling=False)
+    update(obstruction, corridor(0.0, 2), cover_open=True, travelling=False)
     assert obstruction.clear_since is not None
-    obstruction.update(corridor(0.0, 3), cover_open=False, travelling=False)
+    update(obstruction, corridor(0.0, 3), cover_open=False, travelling=False)
     assert obstruction.clear_since is None
 
 
@@ -824,30 +837,50 @@ def test_arriving_at_the_other_endpoint_ends_travel_at_once():
     assert travel.update(arrived, last_endpoint=GatePosition.OPEN, at_endpoint=True) is None
 
 
-def test_a_protect_detection_obstructs_the_open_gate_at_once() -> None:
-    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
-    assert obstruction.update(corridor(0.0, 0), cover_open=True, travelling=False, protect=("person",))
+def test_a_protect_detection_elsewhere_in_the_picture_does_not_obstruct() -> None:
+    """Protect's sensors cover the whole camera: a person on the road is not in the zone."""
+    obstruction = Obstruction(threshold=0.02, settle_seconds=3.0)
+    for second in range(0, 10):
+        assert not update(
+            obstruction, corridor(0.0, second), cover_open=True, travelling=False, protect=("person",)
+        )
+
+
+def test_a_protect_detection_with_change_in_the_zone_obstructs_at_once() -> None:
+    obstruction = Obstruction(threshold=0.02, settle_seconds=3.0)
+    # Below the zone's own threshold, but Protect confirms an object.
+    assert update(obstruction, corridor(0.012, 0), cover_open=True, travelling=False, protect=("person",))
     assert obstruction.cause == "person"
-    # A person moving through makes the gate read part-open: still obstructed.
-    assert obstruction.update(
-        corridor(0.0, 1), cover_open=True, travelling=False, judge=False, protect=("person", "vehicle")
+    # A car in the gateway can make the gate read part-open: still counted.
+    assert update(
+        obstruction, corridor(0.3, 1), cover_open=True, travelling=False, judge=False,
+        protect=("person", "vehicle"),
     )
     assert obstruction.cause == "person, vehicle"
-    # Detection over: clears after the corridor has looked clear for 3 seconds.
-    assert obstruction.update(corridor(0.0, 2), cover_open=True, travelling=False)
-    assert obstruction.update(corridor(0.0, 4), cover_open=True, travelling=False)
-    assert not obstruction.update(corridor(0.0, 5), cover_open=True, travelling=False)
+    # Detection over and the zone clear: clears after 3 seconds.
+    assert update(obstruction, corridor(0.0, 2), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.0, 4), cover_open=True, travelling=False)
+    assert not update(obstruction, corridor(0.0, 5), cover_open=True, travelling=False)
     assert obstruction.cause is None
+
+
+def test_a_zone_change_without_protect_obstructs_after_settling() -> None:
+    obstruction = Obstruction(threshold=0.02, settle_seconds=3.0)
+    assert not update(obstruction, corridor(0.05, 0), cover_open=True, travelling=False)
+    assert obstruction.clear_since is None  # unsettled change is activity
+    assert not update(obstruction, corridor(0.05, 2), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.05, 3), cover_open=True, travelling=False)
+    assert obstruction.cause == "zone"
 
 
 def test_a_protect_detection_does_not_obstruct_a_closed_or_moving_gate() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
-    assert not obstruction.update(corridor(0.0, 0), cover_open=False, travelling=False, protect=("vehicle",))
-    assert not obstruction.update(corridor(0.0, 1), cover_open=True, travelling=True, protect=("vehicle",))
+    assert not update(obstruction, corridor(0.0, 0), cover_open=False, travelling=False, protect=("vehicle",))
+    assert not update(obstruction, corridor(0.0, 1), cover_open=True, travelling=True, protect=("vehicle",))
 
 
-def test_corridor_cause_is_named() -> None:
+def test_zone_cause_is_named() -> None:
     obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
-    obstruction.update(corridor(0.5, 0), cover_open=True, travelling=False)
-    assert obstruction.update(corridor(0.5, 4), cover_open=True, travelling=False)
-    assert obstruction.cause == "corridor"
+    update(obstruction, corridor(0.5, 0), cover_open=True, travelling=False)
+    assert update(obstruction, corridor(0.5, 4), cover_open=True, travelling=False)
+    assert obstruction.cause == "zone"

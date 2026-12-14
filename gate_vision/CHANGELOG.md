@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.22
+
+- Obstruction is now judged in an obstruction zone: the ground in front of
+  the gate, the gateway and the paving beyond, cut at the sidewalk/road line
+  (`obstruction_zone`, pink on the web UI frame). It is compared with
+  pictures of it empty, learned from the live camera while the gate is open
+  and quiet, kept in `/data` across restarts. Noise, brightness changes and
+  camera shake are ignored; the IR switching on is learned as a new look.
+- UniFi Protect detections no longer set `obstructed` on their own: Home
+  Assistant's sensors cover the whole picture, so a person on the road
+  obstructed the gate in 1.2.20. They now count only with change in the zone,
+  where they lower the bar and skip the 3-second wait.
+- `obstruction_threshold` is now the share of the zone (default 0.02); the
+  old default 0.20 is moved to 0.02. `obstruction_cause` `corridor` is now
+  `zone`.
+- Web UI: **Zone is empty: learn it**. A look of the empty zone never learned
+  reads as obstructed, so after updating, press it once with the gate open
+  and the zone empty, by day and at night.
+
 ## 1.2.21
 
 - The UniFi Protect cards record only detections that begin while the gate

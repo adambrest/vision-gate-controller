@@ -83,17 +83,22 @@ last completed one. HomeKit and Home Assistant commands share the MQTT cover
 path and cannot be distinguished by this app.
 The default endpoint travel tolerance is 0.10.
 
-The `obstructed` attribute is `true` when the gate is open and either UniFi
-Protect detects a person, vehicle or animal in its Detection Zone (at once),
-or something has stood in the gate corridor for 3 seconds. `obstruction_cause`
-says which: `person`, `vehicle`, `animal` or `corridor`. Any closed reading or gate travel clears it at once. While it is
-`true`, close commands are refused
-as `OBSTRUCTED` with no pulse; open commands and the manual relay pulse still
-work. `corridor_clear_since` gives the time the open corridor was last judged
-clear and still, for automations that close the gate unattended (see the
-README for an overnight auto-close). `obstruction_threshold` (default 0.20)
-sets how much of the corridor must be covered; 0 disables it. Unfamiliar light
-can read as an obstruction and refuse a close.
+The `obstructed` attribute is `true` when the gate is open and something is
+in the obstruction zone (`obstruction_zone`, 1280x720 points: the ground in
+front of the gate up to the sidewalk/road line, pink on the web UI frame). The
+zone is compared with learned pictures of it empty; a patch covering
+`obstruction_threshold` of it (default 0.02) for 3 seconds sets it, or half
+that at once while UniFi Protect detects a person, vehicle or animal.
+`obstruction_cause` says which: `zone`, `person`, `vehicle` or `animal`.
+Protect's sensors cover the whole camera, so a detection with no change in
+the zone does not count. Any closed reading or gate travel clears it at once.
+While it is `true`, close commands are refused as `OBSTRUCTED` with no pulse;
+open commands and the manual relay pulse still work. `corridor_clear_since`
+gives the time the open zone was last judged clear and still, for automations
+that close the gate unattended (see the README). A look of the empty zone not
+yet learned reads as obstructed: after installing, with the gate open and the
+zone empty, press **Zone is empty: learn it** on the web UI, by day and at
+night. `obstruction_threshold` 0 disables the check.
 
 The web UI shows the camera's three UniFi Protect detections: person,
 vehicle and pet. For each: detected now or clear, when it was last detected
@@ -109,13 +114,8 @@ login (an API-key-only setup serves no event media). Only detections that
 begin while the gate is open are shown: someone walking past the closed gate
 is not recorded.
 
-Protect makes person, vehicle and animal detections only inside the camera's
-Detection Zone (Motion Zones govern motion only). With that zone drawn over
-the gate, any of the three being on means that object is in the gate area,
-and it sets `obstructed` at once while the gate is open. Home Assistant does
-not say which zone fired, so the camera should have just the one Detection
-Zone. Anything inside the zone in the picture counts, including the road seen
-through or over the gate.
+Home Assistant's Protect sensors say only that the camera detects something,
+not where, so they help the obstruction zone but do not replace it.
 
 A single failed camera frame does not withdraw availability. The default camera
 offline threshold is fifteen seconds; missing references prevent monitoring

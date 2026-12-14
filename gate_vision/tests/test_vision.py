@@ -346,6 +346,11 @@ def test_held_out_open_frames_still_clear_the_parked_leaf() -> None:
         assert travel.clearance(read(held)) >= Settings().open_clearance_minimum + 0.10, held.stem
 
 
+# The corridor measure's own threshold. It no longer decides `obstructed`
+# (the obstruction zone does) and is kept as a diagnostic.
+CORRIDOR_THRESHOLD = 0.20
+
+
 def test_open_references_are_an_empty_corridor() -> None:
     travel = real_classifier().travel
     for name in labelled("open"):
@@ -356,12 +361,12 @@ def test_a_vehicle_in_the_gateway_covers_the_corridor_though_it_reads_open() -> 
     """Overall similarity calls this frame OPEN, so it cannot be the car check."""
     observation = observe_reference(real_classifier(), "edge", "Day-open-vehicle-crossing")
     assert observation.position is GatePosition.OPEN
-    assert observation.obstruction >= 2 * Settings().obstruction_threshold
+    assert observation.obstruction >= 2 * CORRIDOR_THRESHOLD
 
 
 def test_a_leaf_standing_in_the_corridor_covers_it() -> None:
     travel = real_classifier().travel
-    threshold = Settings().obstruction_threshold
+    threshold = CORRIDOR_THRESHOLD
     clear = [
         name
         for kind in ("partial", "closed")
