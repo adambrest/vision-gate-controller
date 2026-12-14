@@ -85,19 +85,28 @@ class ObservedTravel:
     `closing` when the gate leaves its endpoint, and the endpoint when it
     arrives, so a move is two state changes and not one at the very end.
 
-    Travel starts on a moving frame that no longer reads as the last completed
-    endpoint, so a vehicle passing an open gate does not start it. The
-    direction is away from that endpoint; a toggle relay gives no other clue.
-    Travel ends when an endpoint is confirmed, when the gate has stood still
-    for `settle_seconds` without one (the cover then falls back to its last
-    completed endpoint), or after `timeout_seconds`.
+    Travel starts after `start_frames` moving frames in a row that no longer
+    read as the last completed endpoint, so a vehicle passing an open gate
+    does not start it and one odd frame cannot. The direction is away from
+    that endpoint; a toggle relay gives no other clue. Travel ends at once
+    when the other endpoint is confirmed. Back at the endpoint it started
+    from, it ends only once the gate has held there for `return_seconds`: a
+    gate just starting to move still reads as that endpoint for a frame or
+    two, which must not flip the cover back and forth. It also ends when the
+    gate has stood still for `settle_seconds` without an endpoint (the cover
+    then falls back to its last completed endpoint), or after
+    `timeout_seconds`.
     """
 
     settle_seconds: float = 5.0
     timeout_seconds: float = 35.0
+    start_frames: int = 2
+    return_seconds: float = 2.0
     target: GateTarget | None = None
     _started_at: datetime | None = None
     _still_since: datetime | None = None
+    _qualifying: int = 0
+    _back_since: datetime | None = None
     # Motion outlasted the timeout. Nothing restarts until the scene is still.
     _expired: bool = False
 
@@ -112,20 +121,37 @@ class ObservedTravel:
         if not observation.is_moving:
             self._expired = False
         if at_endpoint:
-            self.reset()
-            return None
+            started_from = (
+                None
+                if self.target is None
+                else GatePosition.CLOSED if self.target is GateTarget.OPEN else GatePosition.OPEN
+            )
+            if started_from is None or last_endpoint is not started_from:
+                # Arrived at the other end, or no travel to end.
+                self.reset()
+                return None
+            if self._back_since is None:
+                self._back_since = now
+            if (now - self._back_since).total_seconds() >= self.return_seconds:
+                self.reset()
+                return None
+            return self.target
+        self._back_since = None
         if self.target is None:
-            if (
+            qualifies = (
                 observation.is_moving
                 and not self._expired
                 and last_endpoint in (GatePosition.OPEN, GatePosition.CLOSED)
                 and observation.position is not last_endpoint
-            ):
+            )
+            self._qualifying = self._qualifying + 1 if qualifies else 0
+            if self._qualifying >= self.start_frames:
                 self.target = (
                     GateTarget.OPEN if last_endpoint is GatePosition.CLOSED else GateTarget.CLOSED
                 )
                 self._started_at = now
                 self._still_since = None
+                self._qualifying = 0
             return self.target
         assert self._started_at is not None
         if (now - self._started_at).total_seconds() >= self.timeout_seconds:
@@ -144,6 +170,8 @@ class ObservedTravel:
         self.target = None
         self._started_at = None
         self._still_since = None
+        self._qualifying = 0
+        self._back_since = None
 
 
 @dataclass(slots=True)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.19
+
+- Cover no longer flips closing → open → closing when the gate starts to
+  move. Travel used to start on one moving frame and end on the next frame
+  that still read as the endpoint it left, which happens for a frame or two
+  as the gate starts. Travel now starts after two moving frames in a row,
+  ends at once at the other endpoint, and ends back at the starting endpoint
+  only after the gate has held there for 2 seconds. HomeKit saw the extra
+  `open` as a separate event.
+
 ## 1.2.18
 
 - HomeKit error on a closed gate: the Home app's obstruction error is

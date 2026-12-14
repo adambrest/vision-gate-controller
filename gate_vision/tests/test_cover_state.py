@@ -10,6 +10,7 @@ import pytest
 from app.cover_state import (
     Availability,
     Obstruction,
+    ObservedTravel,
     get_effective_cover_state,
     get_fault,
     get_vision_state,
@@ -479,7 +480,8 @@ async def test_motion_that_never_settles_stops_reporting_travel_at_the_timeout()
     harness = Harness()
     runtime = build_runtime(harness, Clock())
     await feed(runtime, harness, GatePosition.CLOSED, 3)
-    assert await feed(runtime, harness, GatePosition.UNKNOWN, 35, moving=True) == "opening"
+    # Travel starts on the second moving frame, so it times out on the 36th.
+    assert await feed(runtime, harness, GatePosition.UNKNOWN, 36, moving=True) == "opening"
     assert await feed(runtime, harness, GatePosition.UNKNOWN, 1, moving=True) == "closed"
     assert await feed(runtime, harness, GatePosition.UNKNOWN, 20, moving=True) == "closed"
 
@@ -769,3 +771,54 @@ async def test_a_failed_command_is_spent_once_an_endpoint_is_seen() -> None:
     assert sync(runtime, harness)["fault"] is False
     await harness.see(GatePosition.CLOSED, 1, moving=True)
     assert sync(runtime, harness)["fault"] is False
+
+
+def _travel_frame(seconds, position, *, moving):
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    return Observation(position=position, confidence=1.0, is_moving=moving,
+                       timestamp=base + timedelta(seconds=seconds))
+
+
+def test_one_moving_frame_does_not_start_travel():
+    travel = ObservedTravel()
+    first = _travel_frame(0, GatePosition.PARTIALLY_OPEN, moving=True)
+    assert travel.update(first, last_endpoint=GatePosition.OPEN, at_endpoint=False) is None
+    still = _travel_frame(0.5, GatePosition.PARTIALLY_OPEN, moving=False)
+    assert travel.update(still, last_endpoint=GatePosition.OPEN, at_endpoint=False) is None
+    again = _travel_frame(1, GatePosition.PARTIALLY_OPEN, moving=True)
+    assert travel.update(again, last_endpoint=GatePosition.OPEN, at_endpoint=False) is None
+
+
+def test_a_start_endpoint_frame_just_after_travel_starts_does_not_flap():
+    """09:08:44: closing, then open, then closing again inside 0.7 s."""
+    travel = ObservedTravel()
+    for t in (0, 0.3):
+        frame = _travel_frame(t, GatePosition.PARTIALLY_OPEN, moving=True)
+        target = travel.update(frame, last_endpoint=GatePosition.OPEN, at_endpoint=False)
+    assert target is GateTarget.CLOSED
+    back = _travel_frame(0.6, GatePosition.OPEN, moving=False)
+    assert travel.update(back, last_endpoint=GatePosition.OPEN, at_endpoint=True) is GateTarget.CLOSED
+    onward = _travel_frame(0.9, GatePosition.PARTIALLY_OPEN, moving=True)
+    assert travel.update(onward, last_endpoint=GatePosition.OPEN, at_endpoint=False) is GateTarget.CLOSED
+
+
+def test_holding_at_the_start_endpoint_ends_travel():
+    travel = ObservedTravel()
+    for t in (0, 0.3):
+        frame = _travel_frame(t, GatePosition.PARTIALLY_OPEN, moving=True)
+        travel.update(frame, last_endpoint=GatePosition.CLOSED, at_endpoint=False)
+    for t in (1, 2):
+        frame = _travel_frame(t, GatePosition.CLOSED, moving=False)
+        assert travel.update(frame, last_endpoint=GatePosition.CLOSED, at_endpoint=True) is GateTarget.OPEN
+    frame = _travel_frame(3, GatePosition.CLOSED, moving=False)
+    assert travel.update(frame, last_endpoint=GatePosition.CLOSED, at_endpoint=True) is None
+
+
+def test_arriving_at_the_other_endpoint_ends_travel_at_once():
+    travel = ObservedTravel()
+    for t in (0, 0.3):
+        frame = _travel_frame(t, GatePosition.PARTIALLY_OPEN, moving=True)
+        travel.update(frame, last_endpoint=GatePosition.CLOSED, at_endpoint=False)
+    # Runtime records the new endpoint before calling update.
+    arrived = _travel_frame(10, GatePosition.OPEN, moving=False)
+    assert travel.update(arrived, last_endpoint=GatePosition.OPEN, at_endpoint=True) is None
