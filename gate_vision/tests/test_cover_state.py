@@ -822,3 +822,32 @@ def test_arriving_at_the_other_endpoint_ends_travel_at_once():
     # Runtime records the new endpoint before calling update.
     arrived = _travel_frame(10, GatePosition.OPEN, moving=False)
     assert travel.update(arrived, last_endpoint=GatePosition.OPEN, at_endpoint=True) is None
+
+
+def test_a_protect_detection_obstructs_the_open_gate_at_once() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    assert obstruction.update(corridor(0.0, 0), cover_open=True, travelling=False, protect=("person",))
+    assert obstruction.cause == "person"
+    # A person moving through makes the gate read part-open: still obstructed.
+    assert obstruction.update(
+        corridor(0.0, 1), cover_open=True, travelling=False, judge=False, protect=("person", "vehicle")
+    )
+    assert obstruction.cause == "person, vehicle"
+    # Detection over: clears after the corridor has looked clear for 3 seconds.
+    assert obstruction.update(corridor(0.0, 2), cover_open=True, travelling=False)
+    assert obstruction.update(corridor(0.0, 4), cover_open=True, travelling=False)
+    assert not obstruction.update(corridor(0.0, 5), cover_open=True, travelling=False)
+    assert obstruction.cause is None
+
+
+def test_a_protect_detection_does_not_obstruct_a_closed_or_moving_gate() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    assert not obstruction.update(corridor(0.0, 0), cover_open=False, travelling=False, protect=("vehicle",))
+    assert not obstruction.update(corridor(0.0, 1), cover_open=True, travelling=True, protect=("vehicle",))
+
+
+def test_corridor_cause_is_named() -> None:
+    obstruction = Obstruction(threshold=0.20, settle_seconds=3.0)
+    obstruction.update(corridor(0.5, 0), cover_open=True, travelling=False)
+    assert obstruction.update(corridor(0.5, 4), cover_open=True, travelling=False)
+    assert obstruction.cause == "corridor"

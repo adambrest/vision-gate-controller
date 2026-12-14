@@ -74,11 +74,19 @@ state with
 
 ## Obstruction
 
-`obstructed` is `true` when the gate is open and something has stood in the
-gate corridor for 3 seconds: a car parked in or in front of the gateway, or a
-person. It returns to `false` after 3 clear seconds, and at once on any
-closed reading or any gate travel. Only frames that read the gate as OPEN are
-judged. While it is `true`:
+`obstructed` is `true` when the gate is open and either:
+
+- UniFi Protect detects a person, vehicle or animal right now. Protect makes
+  those detections only inside the camera's Detection Zone, which is drawn
+  over the gate, so this sets `obstructed` at once; or
+- something has stood in the gate corridor for 3 seconds that the camera
+  comparison sees, such as a bin or a car Protect missed. Only frames that
+  read the gate as OPEN are judged.
+
+`obstruction_cause` is `person`, `vehicle`, `animal` or `corridor`. It returns
+to `false` once Protect's detection has ended and the corridor has looked
+clear for 3 seconds, and at once on any closed reading or any gate travel.
+While it is `true`:
 
 - a close command from Home Assistant, HomeKit or the web UI is refused with
   result `OBSTRUCTED` and no pulse is sent. Open commands are unaffected. The

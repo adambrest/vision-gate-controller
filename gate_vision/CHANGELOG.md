@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.20
+
+- UniFi Protect's person, vehicle and animal detections now feed
+  `obstructed`. Protect makes them only inside the camera's Detection Zone,
+  drawn over the gate, so while one is on and the gate is open, `obstructed`
+  is true at once: close commands are refused and HomeKit shows the
+  obstruction error. The corridor comparison still catches what Protect does
+  not classify, after 3 seconds. After a detection ends, `obstructed` clears
+  once the corridor has looked clear for 3 seconds.
+- New attribute `obstruction_cause`: `person`, `vehicle`, `animal`,
+  `corridor` or null. The web UI and the `HomeKit error flag` log line show it.
+
 ## 1.2.19
 
 - Cover no longer flips closing → open → closing when the gate starts to

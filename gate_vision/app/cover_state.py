@@ -183,11 +183,25 @@ class Obstruction:
     or in front of the gateway, or a person. It clears the same way, so one
     odd frame changes nothing.
 
+    Two signals, either one enough:
+
+    - `protect`: the UniFi Protect detections (person, vehicle, animal) on
+      right now. Protect makes those only inside the camera's Detection Zone,
+      drawn over the gate, so one being on means that object is in the zone.
+      It sets `obstructed` at once, with no settle time, and holds it while on.
+    - the corridor comparison (`observation.obstruction`), for what Protect
+      does not classify: a bin, a box, a car Protect missed. It must hold for
+      `settle_seconds`, and is judged only on frames where the camera reads
+      the gate itself as OPEN (`judge`); other frames hold the value.
+
+    Once Protect's detection ends, `obstructed` clears like the corridor one:
+    after the corridor has looked clear for `settle_seconds`. `cause` names
+    what set it: a Protect kind, or "corridor".
+
     It is never true unless the gate is open. A closed gate fills the
     corridor, so `cover_open` false (any closed reading, or no open endpoint)
-    or travel clears it at once. Only frames where the camera reads the gate
-    itself as OPEN are judged (`judge`); other frames hold the value. A
-    `threshold` of 0 disables the check.
+    or travel clears it at once. A `threshold` of 0 disables the check,
+    Protect included.
 
     While true, the controller refuses close commands, and Home Assistant's
     HomeKit bridge shows the gate with an obstruction error.
@@ -201,6 +215,7 @@ class Obstruction:
     # events, so an automation can wait for "clear for 5 minutes" without a
     # per-second attribute.
     clear_since: datetime | None = None
+    cause: str | None = None
     _differs_since: datetime | None = None
 
     def update(
@@ -210,9 +225,17 @@ class Obstruction:
         cover_open: bool,
         travelling: bool,
         judge: bool = True,
+        protect: tuple[str, ...] = (),
     ) -> bool:
         if self.threshold <= 0.0 or not cover_open or travelling:
             self.obstructed = False
+            self.cause = None
+            self.clear_since = None
+            self._differs_since = None
+            return self.obstructed
+        if protect:
+            self.obstructed = True
+            self.cause = ", ".join(protect)
             self.clear_since = None
             self._differs_since = None
             return self.obstructed
@@ -226,6 +249,7 @@ class Obstruction:
             self._differs_since = observation.timestamp
         elif (observation.timestamp - self._differs_since).total_seconds() >= self.settle_seconds:
             self.obstructed = not self.obstructed
+            self.cause = "corridor" if self.obstructed else None
             self._differs_since = None
         if self.obstructed or observation.is_moving:
             # Motion in the corridor is activity even when nothing stops in it.

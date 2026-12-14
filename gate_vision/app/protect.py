@@ -124,8 +124,11 @@ class ProtectDetections:
 
     For each: whether it is detected now, when it was last detected and for
     how long, a snapshot from that moment and a clip of the whole detection,
-    both from Protect's recording. Display only; nothing here affects the
-    gate, `obstructed` or HomeKit.
+    both from Protect's recording.
+
+    `present()` also feeds `obstructed`: Protect makes these AI detections
+    only inside the camera's Detection Zone, which is drawn over the gate, so
+    a detection that is on means a person, vehicle or animal is in that zone.
     """
 
     def __init__(
@@ -197,6 +200,14 @@ class ProtectDetections:
                 discovered_at = now
             await self.poll(client)
             await asyncio.sleep(POLL_SECONDS)
+
+    def present(self) -> tuple[str, ...]:
+        """The kinds detected right now, from the last good reading of each."""
+        return tuple(
+            d.kind
+            for d in self.detections.values()
+            if d.entity_id is not None and d.error is None and d.state == "on"
+        )
 
     def payload(self) -> dict[str, Any]:
         return {

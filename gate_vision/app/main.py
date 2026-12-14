@@ -211,6 +211,7 @@ class Runtime:
             travelling=(controller is not None and controller.active)
             or self.observed_travel.target is not None,
             judge=latest.position is GatePosition.OPEN,
+            protect=self.detections.present(),
         )
 
     def update_availability(self) -> bool:
@@ -279,6 +280,9 @@ class Runtime:
                 else None
             ),
             "obstructed": self.obstruction.obstructed,
+            # What set `obstructed`: "person", "vehicle", "animal" (UniFi
+            # Protect, in its Detection Zone), "corridor", or null.
+            "obstruction_cause": self.obstruction.cause,
             "corridor_clear_since": (
                 self.obstruction.clear_since.isoformat()
                 if self.obstruction.clear_since is not None

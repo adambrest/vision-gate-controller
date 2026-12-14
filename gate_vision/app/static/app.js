@@ -153,7 +153,9 @@ function render(status) {
     status.obstruction === null || status.obstruction === undefined
       ? "Unknown"
       : status.obstructed
-        ? `Obstructed (${Math.round(status.obstruction * 100)}% covered)`
+        ? status.obstruction_cause && status.obstruction_cause !== "corridor"
+          ? `Obstructed: ${status.obstruction_cause} in the Protect zone`
+          : `Obstructed (${Math.round(status.obstruction * 100)}% covered)`
         : status.cover_state === "open" && status.vision_state === "OPEN"
           ? `Clear (${Math.round(status.obstruction * 100)}% covered)`
           : "Not judged (gate not open)";

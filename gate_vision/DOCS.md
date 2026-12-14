@@ -83,9 +83,10 @@ last completed one. HomeKit and Home Assistant commands share the MQTT cover
 path and cannot be distinguished by this app.
 The default endpoint travel tolerance is 0.10.
 
-The `obstructed` attribute is `true` when the gate is open and something has
-stood in the gate corridor for 3 seconds: a car in or in front of the gateway,
-or a person. Any closed reading or gate travel clears it at once. While it is
+The `obstructed` attribute is `true` when the gate is open and either UniFi
+Protect detects a person, vehicle or animal in its Detection Zone (at once),
+or something has stood in the gate corridor for 3 seconds. `obstruction_cause`
+says which: `person`, `vehicle`, `animal` or `corridor`. Any closed reading or gate travel clears it at once. While it is
 `true`, close commands are refused
 as `OBSTRUCTED` with no pulse; open commands and the manual relay pulse still
 work. `corridor_clear_since` gives the time the open corridor was last judged
@@ -104,8 +105,15 @@ sensors are found on the camera's device by their `_person_detected`,
 `vehicle_entity` and `animal_entity` override them. Snapshots and clips come
 through UniFi Protect's Home Assistant integration, so they need Protect to
 have recorded that moment, and an integration set up with a Protect user
-login (an API-key-only setup serves no event media). Display only. Home
-Assistant reports detections per camera, not per Protect zone.
+login (an API-key-only setup serves no event media).
+
+Protect makes person, vehicle and animal detections only inside the camera's
+Detection Zone (Motion Zones govern motion only). With that zone drawn over
+the gate, any of the three being on means that object is in the gate area,
+and it sets `obstructed` at once while the gate is open. Home Assistant does
+not say which zone fired, so the camera should have just the one Detection
+Zone. Anything inside the zone in the picture counts, including the road seen
+through or over the gate.
 
 A single failed camera frame does not withdraw availability. The default camera
 offline threshold is fifteen seconds; missing references prevent monitoring

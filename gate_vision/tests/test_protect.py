@@ -224,3 +224,15 @@ async def test_client_builds_protect_media_urls() -> None:
     assert await client.history_states("binary_sensor.p", T0) == [state("on", T0)]
     assert await client.protect_snapshot("entry123", "camera.garage", T0) == b"data"
     assert seen[-1].startswith("/core/api/unifiprotect/snapshot/entry123/camera.garage/2026-12-14T08%3A00%3A00%2B00%3A00")
+
+
+@pytest.mark.asyncio
+async def test_present_lists_the_kinds_detected_now() -> None:
+    client = FakeClient()
+    detections = ProtectDetections("camera.garage_high_resolution_channel")
+    await detections.discover(client)
+    await detections.poll(client)
+    assert detections.present() == ()
+    client.states["binary_sensor.garage_vehicle_detected"] = state("on", T0)
+    await detections.poll(client)
+    assert detections.present() == ("vehicle",)

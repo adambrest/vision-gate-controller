@@ -25,6 +25,7 @@ ATTRIBUTE_KEYS = (
     "confirmed_state",
     "is_moving",
     "obstructed",
+    "obstruction_cause",
     "corridor_clear_since",
     "fault",
     "fault_reason",
@@ -189,7 +190,7 @@ class MqttCover:
                     "HomeKit error flag: %s -> %s%s",
                     self._published_homekit_error,
                     homekit_error,
-                    f" (obstructed={status.get('obstructed')}, fault={status.get('fault_reason')})"
+                    f" (obstructed={status.get('obstructed')} by {status.get('obstruction_cause')}, fault={status.get('fault_reason')})"
                     if homekit_error
                     else "",
                 )
