@@ -25,8 +25,8 @@ class Settings:
     # `obstructed` is reported when this share of the corridor does not match
     # an open, empty one. 0 disables the check.
     obstruction_threshold: float = 0.20
-    # The web UI shows every binary_sensor/event entity on the camera's device.
-    # These add entities from elsewhere; empty adds nothing.
+    # The web UI finds the camera's UniFi Protect person/vehicle/animal
+    # "detected" sensors on its device. Set these only to use other entities.
     person_entity: str | None = ""
     vehicle_entity: str | None = ""
     animal_entity: str | None = ""

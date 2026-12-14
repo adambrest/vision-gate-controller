@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.18
+
+- HomeKit error on a closed gate: the Home app's obstruction error is
+  `obstructed` or `fault`, and on a closed gate it came from `fault`. An old
+  command result (for example `camera_evidence_uncertain`) came back as a
+  fault whenever later frames were unsure or something moved in front of the
+  camera, until the next command. A command's result is now spent once the
+  camera has seen the gate settled at an endpoint after it, and stays spent.
+- A press refused because the gate was moving (`GATE_MOVING`) is no longer a
+  fault.
+- The add-on log now records every change of the HomeKit error flag with its
+  cause (`obstructed`, and the fault reason), as `HomeKit error flag: ...`.
+- The UniFi Protect section shows only the person, vehicle and pet detections,
+  replacing the raw entity table. For each: detected now or clear, last
+  detected (local time and how long ago) and for how long, a snapshot from
+  Protect's recording just after it began, and a clip of the whole detection
+  that plays as a timelapse when it is longer than 20 seconds. Still display
+  only.
+
 ## 1.2.17
 
 - Fix: `obstructed` could be true on a closed gate. It was judged while the

@@ -743,3 +743,29 @@ def test_clear_since_is_unset_unless_the_cover_is_open_and_still() -> None:
     assert obstruction.clear_since is not None
     obstruction.update(corridor(0.0, 3), cover_open=False, travelling=False)
     assert obstruction.clear_since is None
+
+
+def test_a_press_refused_while_moving_is_not_a_fault() -> None:
+    assert get_fault(
+        available=True,
+        availability_reason=None,
+        controller_active=False,
+        vision_state=VisionState.UNKNOWN,
+        last_result=OperationResult.GATE_MOVING,
+    ) is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_command_is_spent_once_an_endpoint_is_seen() -> None:
+    """Later unsure or moving frames must not bring an old failure back."""
+    harness = Harness()
+    runtime = build_runtime(harness, Clock())
+    harness.controller.operation.result = OperationResult.ABORTED_UNCERTAIN
+    await harness.see(GatePosition.UNKNOWN, 2)
+    assert sync(runtime, harness)["fault_reason"] == "camera_evidence_uncertain"
+    await harness.see(GatePosition.CLOSED, 3)
+    assert sync(runtime, harness)["fault"] is False
+    await harness.see(GatePosition.UNKNOWN, 3)
+    assert sync(runtime, harness)["fault"] is False
+    await harness.see(GatePosition.CLOSED, 1, moving=True)
+    assert sync(runtime, harness)["fault"] is False

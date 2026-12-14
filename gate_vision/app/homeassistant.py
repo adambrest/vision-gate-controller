@@ -109,6 +109,61 @@ class HomeAssistantClient:
         response.raise_for_status()
         return [str(item) for item in json.loads(response.text or "[]")]
 
+    async def history_states(self, entity_id: str, start: datetime) -> list[dict[str, Any]]:
+        """The entity's state changes since `start`, oldest first (state and last_changed)."""
+        response = await self._client.get(
+            f"{self._base_url}/history/period/{quote(start.isoformat(), safe='')}",
+            headers=self._headers,
+            params={
+                "filter_entity_id": entity_id.strip(),
+                "minimal_response": "",
+                "no_attributes": "",
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+        return list(data[0]) if data else []
+
+    async def config_entry_id(self, entity_id: str) -> str | None:
+        """The config entry that provides `entity_id`."""
+        template = "{{ config_entry_id(%s) }}" % json.dumps(entity_id.strip())
+        response = await self._client.post(
+            f"{self._base_url}/template",
+            headers={**self._headers, "Content-Type": "application/json"},
+            json={"template": template},
+        )
+        response.raise_for_status()
+        value = (response.text or "").strip()
+        return value if value and value != "None" else None
+
+    async def protect_snapshot(self, entry_id: str, camera: str, at: datetime) -> bytes:
+        """A frame from UniFi Protect's recording at `at`, via its Home Assistant integration."""
+        response = await self._client.get(
+            f"{self._base_url}/unifiprotect/snapshot/{quote(entry_id, safe='')}/"
+            f"{quote(camera.strip(), safe='.')}/{quote(at.isoformat(), safe='')}",
+            headers=self._headers,
+            params={"width": "1280"},
+        )
+        response.raise_for_status()
+        return response.content
+
+    async def protect_clip(
+        self, entry_id: str, camera: str, start: datetime, end: datetime, dest: Any
+    ) -> None:
+        """UniFi Protect's recording from `start` to `end`, written to `dest` as MP4."""
+        url = (
+            f"{self._base_url}/unifiprotect/video/{quote(entry_id, safe='')}/"
+            f"{quote(camera.strip(), safe='.')}/{quote(start.isoformat(), safe='')}/"
+            f"{quote(end.isoformat(), safe='')}"
+        )
+        async with self._client.stream(
+            "GET", url, headers=self._headers, timeout=httpx.Timeout(120.0, connect=10.0)
+        ) as response:
+            response.raise_for_status()
+            with open(dest, "wb") as handle:
+                async for chunk in response.aiter_bytes():
+                    handle.write(chunk)
+
     async def check_connection(self) -> None:
         response = await self._client.get(f"{self._base_url}/config", headers=self._headers)
         response.raise_for_status()

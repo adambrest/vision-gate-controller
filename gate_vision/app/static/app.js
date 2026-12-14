@@ -39,38 +39,97 @@ function elapsed(since) {
   return `${Math.round(seconds / 3600)} h`;
 }
 
-// Raw Home Assistant state objects, shown as reported. Rebuilt each refresh.
+function localTime(iso) {
+  return iso ? new Date(iso).toLocaleString() : "";
+}
+
+function duration(start, end) {
+  const seconds = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 1000));
+  return seconds < 90 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
+}
+
+// One card per detection, built once and updated in place, so the snapshot
+// and a playing clip are not reloaded every second.
+const detectionCards = {};
+
+function detectionCard(kind, label) {
+  if (detectionCards[kind]) return detectionCards[kind];
+  const card = document.createElement("article");
+  card.className = "detection-card";
+  card.innerHTML = `
+    <header><h3></h3><span class="detection-state"></span></header>
+    <p class="detection-when"></p>
+    <img class="detection-snapshot" alt="" hidden>
+    <video class="detection-clip" controls muted playsinline hidden></video>
+    <div class="detection-actions">
+      <button type="button" class="detection-play" hidden>Play clip</button>
+      <span class="detection-note"></span>
+    </div>`;
+  card.querySelector("h3").textContent = label;
+  const parts = {
+    card,
+    state: card.querySelector(".detection-state"),
+    when: card.querySelector(".detection-when"),
+    image: card.querySelector(".detection-snapshot"),
+    video: card.querySelector(".detection-clip"),
+    play: card.querySelector(".detection-play"),
+    note: card.querySelector(".detection-note"),
+    lastOn: null,
+  };
+  parts.image.addEventListener("error", () => {
+    parts.image.hidden = true;
+    parts.note.textContent = "Snapshot unavailable from UniFi Protect";
+  });
+  parts.play.addEventListener("click", () => {
+    parts.note.textContent = "Fetching clip from UniFi Protect…";
+    parts.video.hidden = false;
+    parts.video.src = endpoint(`api/detections/${kind}/clip?t=${encodeURIComponent(parts.lastOn)}`);
+    parts.video.play().catch(() => {});
+  });
+  parts.video.addEventListener("loadedmetadata", () => {
+    // A long detection plays as a timelapse of about 20 seconds.
+    const rate = parts.video.duration > 20 ? Math.min(16, parts.video.duration / 20) : 1;
+    parts.video.playbackRate = rate;
+    parts.note.textContent = rate > 1 ? `Playing at ${rate.toFixed(1)}×` : "";
+  });
+  parts.video.addEventListener("error", () => {
+    parts.note.textContent = "Clip unavailable from UniFi Protect";
+  });
+  elements.detections.append(card);
+  detectionCards[kind] = parts;
+  return parts;
+}
+
 function renderDetections(detections) {
   const data = detections || {};
-  const items = data.entities || [];
-  const rows = items.map((item) => {
-    const row = document.createElement("tr");
-    row.classList.toggle("detected", item.state === "on");
-    const entity = document.createElement("td");
-    entity.textContent = item.entity_id;
-    const state = document.createElement("td");
-    state.className = "raw-state";
-    state.textContent = item.state === null || item.state === undefined ? "(waiting)" : item.state;
-    const changed = document.createElement("td");
-    changed.textContent = item.last_changed ? `${elapsed(item.last_changed)} ago` : "";
-    changed.title = item.last_changed || "";
-    const attributes = document.createElement("td");
-    const pre = document.createElement("pre");
-    pre.textContent = JSON.stringify(item.attributes ?? item.error ?? {}, null, 0);
-    attributes.append(pre);
-    row.append(entity, state, changed, attributes);
-    return row;
-  });
-  if (!rows.length) {
-    const row = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 4;
-    cell.textContent = data.error || `No binary_sensor or event entities found on ${data.camera_entity || "the camera"}'s device yet`;
-    row.append(cell);
-    rows.push(row);
+  for (const item of data.kinds || []) {
+    const parts = detectionCard(item.kind, item.label);
+    const on = item.state === "on";
+    parts.card.classList.toggle("detected", on);
+    parts.state.textContent = item.error ? "Unavailable" : on ? "Detected now" : "Clear";
+    parts.state.title = item.entity_id || "";
+    if (item.error) {
+      parts.when.textContent = item.error;
+    } else if (!item.last_on) {
+      parts.when.textContent = "No detection in the last 7 days";
+    } else {
+      const lasted = item.last_off ? `, for ${duration(item.last_on, item.last_off)}` : ", still detected";
+      parts.when.textContent = `Last detected ${localTime(item.last_on)} (${elapsed(item.last_on)} ago)${lasted}`;
+    }
+    if (item.last_on !== parts.lastOn) {
+      parts.lastOn = item.last_on;
+      parts.video.removeAttribute("src");
+      parts.video.load();
+      parts.video.hidden = true;
+      parts.note.textContent = "";
+      parts.image.hidden = !item.last_on;
+      if (item.last_on) {
+        parts.image.src = endpoint(`api/detections/${item.kind}/snapshot?t=${encodeURIComponent(item.last_on)}`);
+      }
+    }
+    parts.play.hidden = !item.last_on || !item.last_off;
   }
-  elements.detections.replaceChildren(...rows);
-  elements.detectionsError.textContent = items.length && data.error ? data.error : "";
+  elements.detectionsError.textContent = data.error || "";
 }
 
 function render(status) {

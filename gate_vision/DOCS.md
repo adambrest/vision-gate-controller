@@ -15,7 +15,10 @@ The cover supports open and close. It reports `open`, `closed`, `opening`,
 `closing`, or `unknown`; Home Assistant shows `unavailable` when monitoring is
 unavailable. Richer vision, controller, and fault information appears as
 attributes. An obstructed corridor and the fault both appear in HomeKit as the
-gate's obstruction (error) flag, through the `obstruction-detected` attribute. Home Assistant owns icons
+gate's obstruction (error) flag, through the `obstruction-detected` attribute.
+A failed command's fault ends once the camera has seen the gate settled at an
+endpoint, and a press refused because the gate was moving is not a fault.
+Every change of the HomeKit error flag is logged with its cause. Home Assistant owns icons
 and HomeKit presentation.
 
 A still gate read as almost open for 3 frames is confirmed open; almost closed
@@ -91,11 +94,18 @@ README for an overnight auto-close). `obstruction_threshold` (default 0.20)
 sets how much of the corridor must be covered; 0 disables it. Unfamiliar light
 can read as an obstruction and refuse a close.
 
-The web UI also shows, raw, every binary sensor and event entity on the
-camera's Home Assistant device (UniFi Protect detections among them), plus
-any named in `person_entity`, `vehicle_entity` or `animal_entity`. They are
-display only and do not yet affect `obstructed` or commands. Home Assistant
-reports detections per camera, not per Protect zone.
+The web UI shows the camera's three UniFi Protect detections: person,
+vehicle and pet. For each: detected now or clear, when it was last detected
+and for how long, a snapshot from Protect's recording one second after it
+began, and a clip of the whole detection (2 seconds either side, at most 5
+minutes) that plays as a timelapse of about 20 seconds when longer. The
+sensors are found on the camera's device by their `_person_detected`,
+`_vehicle_detected` and `_animal_detected` endings; `person_entity`,
+`vehicle_entity` and `animal_entity` override them. Snapshots and clips come
+through UniFi Protect's Home Assistant integration, so they need Protect to
+have recorded that moment, and an integration set up with a Protect user
+login (an API-key-only setup serves no event media). Display only. Home
+Assistant reports detections per camera, not per Protect zone.
 
 A single failed camera frame does not withdraw availability. The default camera
 offline threshold is fifteen seconds; missing references prevent monitoring

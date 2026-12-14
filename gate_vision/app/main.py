@@ -23,7 +23,14 @@ from app.cover_state import (
 from app.gate_controller import MISMATCH_SECONDS, GateController, OperationInProgressError
 from app.homeassistant import HomeAssistantClient
 from app.journal import GateJournal
-from app.models import GatePosition, GateTarget, Observation, Operation, OperationResult
+from app.models import (
+    GatePosition,
+    GateTarget,
+    Observation,
+    Operation,
+    OperationResult,
+    VisionState,
+)
 from app.mqtt_cover import MqttCover
 from app.protect import ProtectDetections
 from app.vision import ReferenceClassifier, RollingVision, set_gate_polygon
@@ -62,8 +69,17 @@ class Runtime:
         self.obstruction = Obstruction(threshold=settings.obstruction_threshold)
         self.detections = ProtectDetections(
             settings.camera_entity,
-            [settings.person_entity, settings.vehicle_entity, settings.animal_entity],
+            {
+                "person": settings.person_entity,
+                "vehicle": settings.vehicle_entity,
+                "animal": settings.animal_entity,
+            },
         )
+        # The Home Assistant client the web UI fetches Protect media through.
+        self.protect_client: Any = None
+        # The finished operation whose result fault has been spent: the camera
+        # has since confirmed the gate at an endpoint.
+        self._spent_operation: Operation | None = None
         self.availability = Availability(settings.camera_unavailable_after_seconds)
         self.latest_frame: np.ndarray | None = None
         self.latest_region: np.ndarray | None = None
@@ -215,12 +231,26 @@ class Runtime:
             confirmed=self.confirmed_state,
             confirmation_current=self.confirmation_current,
         )
+        if (
+            controller is not None
+            and not active
+            and vision_state in (VisionState.OPEN, VisionState.CLOSED)
+        ):
+            # Seen settled at an endpoint after the command ended: its result
+            # no longer says anything about the gate, even if later frames are
+            # unsure or something moves in front of the camera.
+            self._spent_operation = controller.operation
+        result_spent = controller is not None and controller.operation is self._spent_operation
         fault_reason = get_fault(
             available=self.availability.available,
             availability_reason=self.availability.reason,
             controller_active=active,
             vision_state=vision_state,
-            last_result=last_result if last_result is not OperationResult.IN_PROGRESS else None,
+            last_result=(
+                None
+                if result_spent or last_result is OperationResult.IN_PROGRESS
+                else last_result
+            ),
             partial_settled=self.partial_settled(),
         )
         snapshot_observations: list[dict[str, object]] = []
@@ -402,6 +432,7 @@ async def run() -> None:
         script_probe=home_assistant.script_last_triggered,
     )
     runtime = Runtime(settings, camera, classifier, vision, journal)
+    runtime.protect_client = home_assistant
     mqtt = MqttCover(runtime.status_payload)
     controller = GateController(
         home_assistant,
@@ -427,7 +458,7 @@ async def run() -> None:
     camera_task = asyncio.create_task(runtime.camera_loop(), name="gate-camera-worker")
     web_task = web_server_task(runtime)
     detections_task = asyncio.create_task(
-        runtime.detections.run(home_assistant.device_entities, home_assistant.entity_raw), name="gate-protect-detections"
+        runtime.detections.run(home_assistant), name="gate-protect-detections"
     )
     tasks = [camera_task, web_task, detections_task]
     try:

@@ -59,6 +59,7 @@ class MqttCover:
         self._published_state: str | None = None
         self._published_availability: str | None = None
         self._published_attributes: str | None = None
+        self._published_homekit_error: bool | None = None
 
     def set_controller(self, controller: GateController) -> None:
         self.controller = controller
@@ -181,6 +182,18 @@ class MqttCover:
             self._published_state = state
         # Each attributes message is a Home Assistant state change and a
         # recorder write, so they too go out only when one of them changes.
+        homekit_error = self.attributes(status)[HOMEKIT_ERROR_ATTRIBUTE]
+        if homekit_error != self._published_homekit_error:
+            if homekit_error or self._published_homekit_error is not None:
+                LOGGER.info(
+                    "HomeKit error flag: %s -> %s%s",
+                    self._published_homekit_error,
+                    homekit_error,
+                    f" (obstructed={status.get('obstructed')}, fault={status.get('fault_reason')})"
+                    if homekit_error
+                    else "",
+                )
+            self._published_homekit_error = homekit_error
         attributes = json.dumps(self.attributes(status), separators=(",", ":"))
         if attributes != self._published_attributes:
             self._client.publish(ATTRIBUTES_TOPIC, attributes, qos=1, retain=True)

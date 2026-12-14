@@ -224,3 +224,51 @@ button:disabled {
   font-size: 0.82rem;
   line-height: 1.4;
 }
+
+.detection-cards {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.detection-card {
+  border: 1px solid rgba(127, 127, 127, 0.3);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.detection-card header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.detection-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.detection-card.detected .detection-state {
+  color: #c0392b;
+  font-weight: 600;
+}
+
+.detection-when {
+  margin: 6px 0 8px;
+  font-size: 0.9rem;
+}
+
+.detection-snapshot,
+.detection-clip {
+  width: 100%;
+  border-radius: 6px;
+  display: block;
+}
+
+.detection-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 0.85rem;
+}

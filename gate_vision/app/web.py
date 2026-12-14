@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.journal import describe_source
 from app.models import GateTarget
+from app.protect import DetectionUnavailable
 from app.vision import GATE_POLYGON, REFERENCE_RESOLUTION
 
 
@@ -66,6 +67,33 @@ def create_web_app(runtime: Any) -> FastAPI:
             raise _refuse(what, user, "A gate operation is already active")
         runtime.start_request(target, source="web_ui", detail=user)
         return {"accepted": True}
+
+    @app.get("/api/detections/{kind}/snapshot")
+    async def detection_snapshot(kind: str) -> Response:
+        try:
+            image = await runtime.detections.snapshot(kind, runtime.protect_client)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"Unknown detection {kind!r}")
+        except DetectionUnavailable as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except Exception as exc:
+            LOGGER.warning("UniFi Protect snapshot for %s failed: %s", kind, exc)
+            raise HTTPException(status_code=502, detail=f"UniFi Protect snapshot failed: {exc}")
+        return Response(image, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
+
+    @app.get("/api/detections/{kind}/clip")
+    async def detection_clip(kind: str) -> FileResponse:
+        try:
+            path = await runtime.detections.clip(kind, runtime.protect_client)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"Unknown detection {kind!r}")
+        except DetectionUnavailable as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except Exception as exc:
+            LOGGER.warning("UniFi Protect clip for %s failed: %s", kind, exc)
+            raise HTTPException(status_code=502, detail=f"UniFi Protect clip failed: {exc}")
+        # FileResponse answers byte-range requests, which Safari needs to play MP4.
+        return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
     @app.post("/api/pulse", status_code=202)
     async def pulse(http: Request) -> dict[str, bool]:

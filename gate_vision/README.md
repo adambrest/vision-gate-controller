@@ -54,7 +54,11 @@ attribute `obstruction-detected`. Home Assistant's HomeKit bridge copies that
 attribute to the garage door's ObstructionDetected flag, so the Home app shows
 an error on the gate with no further setup. HomeKit therefore sees `open`,
 `closed`, `opening`, `closing` and an error. A partial reading raises the fault
-only after it has held, still, for 10 seconds.
+only after it has held, still, for 10 seconds. A failed command's fault ends once
+the camera has seen the gate settled at an endpoint after it, so later unsure
+frames or movement in front of the camera do not bring it back. A press
+refused because the gate was moving is not a fault. The log records each
+change of the flag with its cause (`HomeKit error flag: ...`).
 
 Custom states such as `partial`, `moving`, `fault`, `stopped`, or `error` are
 never emitted. They exist internally and are exposed as attributes only:

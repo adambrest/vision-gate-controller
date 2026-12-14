@@ -26,7 +26,6 @@ FAULT_REASONS: dict[OperationResult, str] = {
     OperationResult.RELAY_FAILED: "relay_command_failed",
     OperationResult.FAILED_AFTER_3_ATTEMPTS: "target_not_reached_after_three_attempts",
     OperationResult.ABORTED_UNCERTAIN: "camera_evidence_uncertain",
-    OperationResult.GATE_MOVING: "gate_moving_when_commanded",
     OperationResult.STATE_UNKNOWN: "gate_state_unknown_when_commanded",
     OperationResult.OTHER_ENDPOINT: "gate_at_other_endpoint_after_command",
     OperationResult.STOPPED_PART_WAY: "gate_stopped_mid_travel",
@@ -36,6 +35,8 @@ NON_FAULT_RESULTS = {
     OperationResult.MANUAL_PULSE_SENT,
     OperationResult.ALREADY_AT_TARGET,
     OperationResult.SUPERSEDED,
+    # A press refused because the gate was moving says nothing is wrong with it.
+    OperationResult.GATE_MOVING,
     # A refused close is reported through `obstructed`, not as a fault.
     OperationResult.OBSTRUCTED,
 }
