@@ -236,3 +236,56 @@ async def test_present_lists_the_kinds_detected_now() -> None:
     client.states["binary_sensor.garage_vehicle_detected"] = state("on", T0)
     await detections.poll(client)
     assert detections.present() == ("vehicle",)
+
+
+@pytest.mark.asyncio
+async def test_only_detections_that_begin_while_the_gate_is_open_are_recorded() -> None:
+    client = FakeClient()
+    person = "binary_sensor.garage_person_detected"
+    gate = {"open": False}
+    detections = ProtectDetections(
+        "camera.garage_high_resolution_channel", gate_open=lambda: gate["open"]
+    )
+    await detections.discover(client)
+    await detections.poll(client)
+    # Someone walks past the closed gate: not recorded, but still present.
+    client.states[person] = state("on", T0)
+    await detections.poll(client)
+    assert detections.detections["person"].last_on is None
+    assert detections.present() == ("person",)
+    client.states[person] = state("off", T0 + timedelta(seconds=20))
+    await detections.poll(client)
+    assert detections.detections["person"].last_off is None
+    # Gate open: recorded.
+    gate["open"] = True
+    client.states[person] = state("on", T0 + timedelta(minutes=1))
+    await detections.poll(client)
+    client.states[person] = state("off", T0 + timedelta(minutes=2))
+    await detections.poll(client)
+    item = detections.detections["person"]
+    assert (item.last_on, item.last_off) == (T0 + timedelta(minutes=1), T0 + timedelta(minutes=2))
+
+
+@pytest.mark.asyncio
+async def test_history_keeps_only_detections_from_while_the_gate_was_open() -> None:
+    client = FakeClient()
+    person = "binary_sensor.garage_person_detected"
+    client.history["cover.main_gate"] = [
+        state("closed", T0),
+        state("open", T0 + timedelta(minutes=10)),
+        state("closing", T0 + timedelta(minutes=20)),
+        state("closed", T0 + timedelta(minutes=21)),
+    ]
+    client.history[person] = [
+        state("off", T0),
+        state("on", T0 + timedelta(minutes=12)),
+        state("off", T0 + timedelta(minutes=13)),
+        state("on", T0 + timedelta(minutes=30)),  # gate closed: left out
+        state("off", T0 + timedelta(minutes=31)),
+    ]
+    client.states[person] = state("off", T0 + timedelta(minutes=31))
+    detections = ProtectDetections("camera.garage_high_resolution_channel", gate_open=lambda: False)
+    await detections.discover(client)
+    await detections.poll(client)
+    item = detections.detections["person"]
+    assert (item.last_on, item.last_off) == (T0 + timedelta(minutes=12), T0 + timedelta(minutes=13))

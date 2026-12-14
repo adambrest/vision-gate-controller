@@ -74,6 +74,7 @@ class Runtime:
                 "vehicle": settings.vehicle_entity,
                 "animal": settings.animal_entity,
             },
+            gate_open=lambda: self.effective_cover_state() == "open",
         )
         # The Home Assistant client the web UI fetches Protect media through.
         self.protect_client: Any = None

@@ -6,7 +6,7 @@ import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 
 LOGGER = logging.getLogger(__name__)
@@ -57,6 +57,31 @@ def _parse(value: Any) -> datetime | None:
         return None
 
 
+def open_periods(history: list[dict[str, Any]]) -> list[tuple[datetime, datetime | None]]:
+    """When the gate cover was `open`, from its Home Assistant history."""
+    periods: list[tuple[datetime, datetime | None]] = []
+    since: datetime | None = None
+    for item in history:
+        changed = _parse(item.get("last_changed"))
+        if changed is None:
+            continue
+        if item.get("state") == "open":
+            if since is None:
+                since = changed
+        elif since is not None:
+            periods.append((since, changed))
+            since = None
+    if since is not None:
+        periods.append((since, None))
+    return periods
+
+
+def _within(at: datetime | None, periods: list[tuple[datetime, datetime | None]]) -> bool:
+    return at is not None and any(
+        start <= at and (end is None or at < end) for start, end in periods
+    )
+
+
 @dataclass(slots=True)
 class Detection:
     kind: str
@@ -71,36 +96,55 @@ class Detection:
     last_off: datetime | None = None
     seeded: bool = False
     error: str | None = None
+    # The current on-period began while the gate was not open, so it is not
+    # recorded as the last detection.
+    _ignored: bool = False
 
-    def observe(self, state: str, changed: datetime | None) -> None:
-        """Follow on/off changes as they are polled."""
+    def observe(self, state: str, changed: datetime | None, *, counts: bool = True) -> None:
+        """Follow on/off changes as they are polled.
+
+        `counts` is whether the gate is open now. A detection that begins
+        while it is not is left out: only an open gate can be obstructed.
+        """
         previous, self.state = self.state, state
         if changed is None or previous == state:
             return
         if previous is None:
             # First reading: correct what history said, if the sensor has
             # changed since or history did not reach back far enough.
-            if state == "on" and (self.last_on is None or changed > self.last_on):
-                self.last_on, self.last_off = changed, None
-            elif state != "on" and self.last_on is not None and self.last_off is None:
+            if state == "on":
+                if counts and (self.last_on is None or changed > self.last_on):
+                    self.last_on, self.last_off = changed, None
+                self._ignored = self.last_on != changed
+            elif self.last_on is not None and self.last_off is None:
                 if changed >= self.last_on:
                     self.last_off = changed
             return
         if state == "on":
-            self.last_on, self.last_off = changed, None
-        elif previous == "on":
+            self._ignored = not counts
+            if counts:
+                self.last_on, self.last_off = changed, None
+        elif previous == "on" and not self._ignored:
             self.last_off = changed
 
-    def seed(self, history: list[dict[str, Any]]) -> None:
-        """The last on-period in Home Assistant's history."""
+    def seed(
+        self,
+        history: list[dict[str, Any]],
+        open_periods: list[tuple[datetime, datetime | None]] | None = None,
+    ) -> None:
+        """The last on-period in Home Assistant's history that began while
+        the gate was open (`open_periods`; None to take any)."""
         last_on = last_off = None
         previous = None
+        skipping = False
         for item in history:
             state = item.get("state")
             changed = _parse(item.get("last_changed"))
             if state == "on" and previous != "on":
-                last_on, last_off = changed, None
-            elif state != "on" and previous == "on":
+                skipping = open_periods is not None and not _within(changed, open_periods)
+                if not skipping:
+                    last_on, last_off = changed, None
+            elif state != "on" and previous == "on" and not skipping:
                 last_off = changed
             previous = state
         if last_on is not None and (self.last_on is None or last_on > self.last_on):
@@ -126,6 +170,10 @@ class ProtectDetections:
     how long, a snapshot from that moment and a clip of the whole detection,
     both from Protect's recording.
 
+    Only detections that begin while the gate is open are recorded
+    (`gate_open`, and the gate cover's history at startup): this is for
+    obstructions, and a closed gate cannot be obstructed.
+
     `present()` also feeds `obstructed`: Protect makes these AI detections
     only inside the camera's Detection Zone, which is drawn over the gate, so
     a detection that is on means a person, vehicle or animal is in that zone.
@@ -136,8 +184,13 @@ class ProtectDetections:
         camera_entity: str,
         overrides: dict[str, str | None] | None = None,
         clip_dir: Path | None = None,
+        *,
+        gate_entity: str = "cover.main_gate",
+        gate_open: Callable[[], bool] | None = None,
     ) -> None:
         self.camera_entity = camera_entity
+        self.gate_entity = gate_entity
+        self.gate_open = gate_open
         self.discovery_error: str | None = None
         self.detections: dict[str, Detection] = {}
         for kind, label, suffix in KINDS:
@@ -172,14 +225,25 @@ class ProtectDetections:
                 detection.last_on = detection.last_off = None
 
     async def poll(self, client: ProtectClient) -> None:
+        counts = self.gate_open() if self.gate_open is not None else True
+        periods: list[tuple[datetime, datetime | None]] | None = None
+        can_seed = True
+        start = datetime.now(UTC) - timedelta(days=HISTORY_DAYS)
+        if self.gate_open is not None and any(
+            d.entity_id is not None and not d.seeded for d in self.detections.values()
+        ):
+            try:
+                periods = open_periods(await client.history_states(self.gate_entity, start))
+            except Exception as exc:
+                LOGGER.warning("Could not read the history of %s: %s", self.gate_entity, exc)
+                can_seed = False  # Seed on a later poll, not unfiltered.
         for detection in self.detections.values():
             if detection.entity_id is None:
                 detection.error = f"No binary_sensor ending in {detection.suffix} on the camera's device"
                 continue
             try:
-                if not detection.seeded:
-                    start = datetime.now(UTC) - timedelta(days=HISTORY_DAYS)
-                    detection.seed(await client.history_states(detection.entity_id, start))
+                if not detection.seeded and can_seed:
+                    detection.seed(await client.history_states(detection.entity_id, start), periods)
                 raw = await client.entity_raw(detection.entity_id)
             except Exception as exc:
                 detection.error = f"Could not read {detection.entity_id}: {exc}"
@@ -188,7 +252,7 @@ class ProtectDetections:
                 detection.error = f"{detection.entity_id} not found"
                 continue
             detection.error = None
-            detection.observe(str(raw.get("state")), _parse(raw.get("last_changed")))
+            detection.observe(str(raw.get("state")), _parse(raw.get("last_changed")), counts=counts)
 
     async def run(self, client: ProtectClient) -> None:
         loop = asyncio.get_running_loop()

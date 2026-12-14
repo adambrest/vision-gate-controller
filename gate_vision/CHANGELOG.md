@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.21
+
+- The UniFi Protect cards record only detections that begin while the gate
+  is open; ones from a closed gate (people or cars passing outside) are left
+  out, from live polling and from Home Assistant history at startup.
+  A detection that began while closed and is still on when the gate opens
+  still marks the gate obstructed.
+
 ## 1.2.20
 
 - UniFi Protect's person, vehicle and animal detections now feed

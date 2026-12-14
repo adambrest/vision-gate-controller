@@ -105,7 +105,9 @@ sensors are found on the camera's device by their `_person_detected`,
 `vehicle_entity` and `animal_entity` override them. Snapshots and clips come
 through UniFi Protect's Home Assistant integration, so they need Protect to
 have recorded that moment, and an integration set up with a Protect user
-login (an API-key-only setup serves no event media).
+login (an API-key-only setup serves no event media). Only detections that
+begin while the gate is open are shown: someone walking past the closed gate
+is not recorded.
 
 Protect makes person, vehicle and animal detections only inside the camera's
 Detection Zone (Motion Zones govern motion only). With that zone drawn over
